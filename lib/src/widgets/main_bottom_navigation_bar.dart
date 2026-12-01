@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:real_liquid_glass/real_liquid_glass.dart';
 
+import '../utils/kiko_next_palette.dart';
 import 'liquid_glass_layout.dart';
 
 class MainBottomNavigationBar extends StatelessWidget {
@@ -41,16 +42,26 @@ class MainBottomNavigationBar extends StatelessWidget {
       );
     }
 
+    final p = context.kikoPalette;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         miniPlayer,
-        NavigationBar(
-          height: navigationBarHeight,
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          selectedIndex: selectedIndex,
-          onDestinationSelected: onDestinationSelected,
-          destinations: destinations,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: p.tabbar,
+            border: Border(top: BorderSide(color: p.border, width: 1)),
+          ),
+          child: NavigationBar(
+            height: navigationBarHeight,
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            indicatorColor: Colors.transparent,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            selectedIndex: selectedIndex,
+            onDestinationSelected: onDestinationSelected,
+            destinations: destinations,
+          ),
         ),
       ],
     );

@@ -1,9 +1,9 @@
 name: kikoeru_flutter
-description: A cross-platform Flutter app for browsing and playing Kikoeru server content
+description: KikoNext - Flat ASMR client & offline local AI subtitle player built on KikoFlu
 
 publish_to: 'none'
 
-version: 3.8.2
+version: 0.1.0+1
 
 environment:
   sdk: '>=3.12.1 <4.0.0'

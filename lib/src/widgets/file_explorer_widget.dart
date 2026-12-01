@@ -3,12 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/app_localizations.dart';
+import '../models/audio_track.dart';
 import '../models/work.dart';
 import '../models/download_task.dart';
 import '../providers/auth_provider.dart';
 import '../providers/audio_provider.dart';
+import '../providers/local_asr_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../providers/settings_provider.dart';
+import '../screens/local_asr_screen.dart';
 import '../services/download_service.dart';
 import '../services/cache_service.dart';
 import '../services/log_service.dart';
@@ -684,12 +687,73 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
     return FileTreeActions(
       entry: entry,
       onPlayAudio: (item, parentPath) => _playAudioFile(item, parentPath),
+      onTranscribeAudio: (item, parentPath) => _transcribeAudioFile(item),
       onPlayVideo: (item, _) => _playVideoWithSystemPlayer(item),
       onLoadSubtitle: (item, _) => _loadLyricManually(item),
       onPreviewImage: (item, _) => _previewImageFile(item),
       onPreviewText: (item, _) => _previewTextFile(item),
       onPreviewPdf: (item, _) => _previewPdfFile(item),
     );
+  }
+
+  Future<void> _transcribeAudioFile(dynamic audioFile) async {
+    final l10n = S.of(context);
+    final asrState = ref.read(localAsrProvider);
+    if (!asrState.runtimeInfo.supported || !asrState.modelStatus.installed) {
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => LocalAsrScreen(
+            initialTab: asrState.modelStatus.installed ? 0 : 1,
+          ),
+        ),
+      );
+      return;
+    }
+
+    final authState = ref.read(authProvider);
+    final host = authState.host ?? '';
+    final token = authState.token ?? '';
+    final title = FileTreeUtils.titleOf(audioFile, defaultValue: l10n.unknown);
+    final resolvedUrl = await _audioUrlResolver.resolveOnline(
+      file: audioFile,
+      workId: widget.work.id,
+      host: host,
+      token: token,
+      downloadedFiles: _downloadedFiles,
+      fileRelativePaths: _fileRelativePaths,
+    );
+    if (resolvedUrl == null || resolvedUrl.isEmpty) {
+      if (mounted) {
+        SnackBarUtil.showError(context, l10n.cannotFindAudioFile(title));
+      }
+      return;
+    }
+    final coverUrl =
+        host.isEmpty ? null : widget.work.getCoverImageUrl(host, token: token);
+    final hash = FileTreeUtils.property(audioFile, 'hash')?.toString();
+    final track = AudioTrack(
+      id: hash ?? '${widget.work.id}_$title',
+      title: title,
+      url: resolvedUrl,
+      artist: widget.work.name,
+      album: widget.work.title,
+      artworkUrl: coverUrl,
+      workId: widget.work.id,
+      hash: hash,
+    );
+    try {
+      await ref
+          .read(localAsrProvider.notifier)
+          .enqueueTrack(track: track, work: widget.work);
+      if (mounted) {
+        SnackBarUtil.showSuccess(context, '已加入本地听写队列: $title');
+      }
+    } catch (e) {
+      if (mounted) {
+        SnackBarUtil.showError(context, '发起本地听写失败: $e');
+      }
+    }
   }
 
   // 分块批量翻译所有文件/文件夹名称

@@ -10,9 +10,8 @@ import '../widgets/main_bottom_navigation_bar.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/liquid_glass_layout.dart';
 import 'works_screen.dart';
-import 'search_screen.dart';
 import 'my_screen.dart';
-import 'settings_screen.dart';
+import 'more_screen.dart';
 import '../providers/settings_provider.dart';
 
 class MainScreen extends ConsumerStatefulWidget {
@@ -24,7 +23,6 @@ class MainScreen extends ConsumerStatefulWidget {
 
 class _MainScreenState extends ConsumerState<MainScreen> {
   int _currentIndex = 0;
-  static const int _settingsTabIndex = 3;
 
   // 使用 PageStorageBucket 来保存页面状态
   final PageStorageBucket _bucket = PageStorageBucket();
@@ -37,9 +35,8 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     super.initState();
     _screens = const [
       WorksScreen(key: PageStorageKey('works_screen')),
-      SearchScreen(key: PageStorageKey('search_screen')),
       MyScreen(key: PageStorageKey('my_screen')),
-      SettingsScreen(key: PageStorageKey('settings_screen')),
+      MoreScreen(key: PageStorageKey('more_screen')),
     ];
   }
 
@@ -58,26 +55,21 @@ class _MainScreenState extends ConsumerState<MainScreen> {
         selectedIcon: const Icon(Icons.home),
         label: s.navHome,
       ),
-      NavigationDestination(
-        icon: const Icon(Icons.search_outlined),
-        selectedIcon: const Icon(Icons.search),
-        label: s.navSearch,
-      ),
-      NavigationDestination(
-        icon: const Icon(Icons.favorite_border),
-        selectedIcon: const Icon(Icons.favorite),
-        label: s.navMy,
+      const NavigationDestination(
+        icon: Icon(Icons.favorite_border),
+        selectedIcon: Icon(Icons.favorite),
+        label: '收藏',
       ),
       NavigationDestination(
         icon: Badge(
           isLabelVisible: showUpdateBadge,
-          child: const Icon(Icons.settings_outlined),
+          child: const Icon(Icons.more_horiz),
         ),
         selectedIcon: Badge(
           isLabelVisible: showUpdateBadge,
-          child: const Icon(Icons.settings),
+          child: const Icon(Icons.more_horiz),
         ),
-        label: s.navSettings,
+        label: '更多',
       ),
     ];
   }
@@ -90,10 +82,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     setState(() {
       _currentIndex = index;
     });
-
-    if (index == _settingsTabIndex) {
-      ref.read(settingsCacheRefreshTriggerProvider.notifier).state++;
-    }
   }
 
   @override

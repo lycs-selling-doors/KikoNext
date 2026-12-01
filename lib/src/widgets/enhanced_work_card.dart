@@ -10,6 +10,7 @@ import '../screens/work_detail_screen.dart';
 import '../utils/snackbar_util.dart';
 import '../utils/string_utils.dart';
 import '../utils/age_rating.dart';
+import '../utils/kiko_next_palette.dart';
 import '../utils/work_cover_prefetch.dart';
 import '../../l10n/app_localizations.dart';
 import 'tag_chip.dart';
@@ -211,10 +212,16 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
         widget.work.release!.trim().isNotEmpty;
     final colorScheme = Theme.of(context).colorScheme;
 
+    final p = context.kikoPalette;
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.all(0),
-      elevation: 8,
+      elevation: 0,
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: p.border, width: 1),
+      ),
       child: InkWell(
         onTap: cardOnTap,
         onLongPress: _onLongPress,
@@ -352,10 +359,16 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
     final ratingFontSize =
         displaySettings.scaleFontSize(isLandscape ? 13.0 : 9.0);
     final iconSize = isLandscape ? 14.0 : 12.0;
+    final p = context.kikoPalette;
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.all(0),
-      elevation: 8,
+      elevation: 0,
+      color: p.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: p.border, width: 1),
+      ),
       child: InkWell(
         onTap: cardOnTap,
         onLongPress: _onLongPress,
@@ -549,9 +562,15 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
             : MediaQuery.sizeOf(context).width;
         final coverWidth = (availableWidth * 0.26).clamp(120.0, 280.0).toDouble();
 
+        final p = context.kikoPalette;
         return Card(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          elevation: 4,
+          elevation: 0,
+          color: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: p.border, width: 1),
+          ),
           child: InkWell(
             onTap: cardOnTap,
             onLongPress: _onLongPress,
@@ -911,23 +930,40 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
   }
 
   Widget _buildSubtitleTag(BuildContext context, {bool isLocal = false}) {
+    final p = context.kikoPalette;
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
     final displaySettings = ref.watch(workCardDisplayProvider);
-    final iconSize = displaySettings.scaleFontSize(isLandscape ? 16.0 : 14.0);
+    final fontSize = displaySettings.scaleFontSize(isLandscape ? 11.5 : 9.5);
+    final fg = isLocal ? const Color(0xFF06241B) : p.green;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: isLocal
-            ? Colors.green.withValues(alpha: 0.9)
-            : Colors.black.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(4),
+            ? p.green.withValues(alpha: 0.90)
+            : const Color(0xCC0E3E30),
+        borderRadius: BorderRadius.circular(5),
       ),
-      child: Icon(
-        Icons.closed_caption,
-        color: Colors.white,
-        size: iconSize,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.closed_caption,
+            size: fontSize + 1.5,
+            color: fg,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            isLocal ? '本地字幕' : '在线歌词',
+            style: TextStyle(
+              color: fg,
+              fontSize: fontSize,
+              fontWeight: FontWeight.w700,
+              height: 1.15,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -3,11 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../utils/age_rating.dart';
+import '../utils/kiko_next_palette.dart';
 import '../utils/snackbar_util.dart';
+import '../utils/string_utils.dart';
 import '../../l10n/app_localizations.dart';
 
 import '../models/work.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/add_to_playlist_dialog.dart';
+import '../widgets/age_rating_chip.dart';
+import '../widgets/circle_chip.dart';
+import '../widgets/kiko_next_brand.dart';
+import '../widgets/privacy_blur_cover.dart';
+import '../widgets/va_chip.dart';
 import '../widgets/scrollable_appbar.dart';
 import '../services/work_track_file_builder.dart';
 import '../utils/system_ui_style.dart';
@@ -23,12 +32,8 @@ import '../providers/work_detail_display_provider.dart';
 import '../widgets/work_detail/tag_vote_dialog.dart';
 import '../widgets/work_detail/add_tag_dialog.dart';
 import '../widgets/work_detail/recommendation_section.dart';
-import '../widgets/work_detail/work_title_header.dart';
 import '../widgets/work_detail/work_metadata_sections.dart';
-import '../widgets/work_detail/work_stats_section.dart';
 import '../widgets/work_detail/work_extra_sections.dart';
-import '../widgets/work_detail/work_cover_frame.dart';
-import '../widgets/work_detail/work_detail_responsive_layout.dart';
 import '../widgets/work_detail/work_detail_error_banner.dart';
 import '../widgets/work_detail/work_progress_action_button.dart';
 
@@ -458,124 +463,296 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // 根据主题亮度设置状态栏图标颜色
+    final p = context.kikoPalette;
     final brightness = Theme.of(context).brightness;
     final systemOverlayStyle = transparentSystemBarsForBrightness(brightness);
+    final work = _detailedWork ?? widget.work;
 
     return GlobalAudioPlayerWrapper(
       suppressLiquidGlassMiniPlayer:
           _isOpeningFileSelection || _isOpeningProgressDialog,
       child: Scaffold(
+        backgroundColor: p.bg,
         floatingActionButton: const DownloadFab(),
         appBar: ScrollableAppBar(
           systemOverlayStyle: systemOverlayStyle,
-          // 作品编号作为标题,支持长按复制
           title: GestureDetector(
             onLongPress: () => _copyToClipboard(
                 widget.work.displayId, S.of(context).workIdLabel),
             child: Text(
-              widget.work.displayId,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
+              '作品详情',
+              style: TextStyle(
+                color: p.text,
+                fontWeight: FontWeight.w700,
+                fontSize: 17,
+              ),
             ),
           ),
-          backgroundColor: Colors.transparent,
+          backgroundColor: p.bg,
           elevation: 0,
           actions: [
-            // 下载按钮
-            IconButton(
-              icon: const Icon(Icons.download),
-              onPressed: _showFileSelectionDialog,
-              tooltip: S.of(context).download,
-            ),
             WorkProgressActionButton(
               progress: _currentProgress,
               isLoading: _isUpdatingProgress,
               onPressed: _showProgressDialog,
             ),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert, color: p.muted),
+              onSelected: (value) {
+                if (value == 'copy_id') {
+                  _copyToClipboard(
+                      widget.work.displayId, S.of(context).workIdLabel);
+                } else if (value == 'source' && work.sourceUrl != null) {
+                  _openSourceUrl(work.sourceUrl!);
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'copy_id',
+                  child: Text('复制 ${widget.work.displayId}'),
+                ),
+                if (work.sourceUrl != null)
+                  const PopupMenuItem(
+                    value: 'source',
+                    child: Text('打开原始链接'),
+                  ),
+              ],
+            ),
           ],
         ),
-        body: _buildBody(),
+        body: _buildFlatBody(p),
       ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildFlatBody(KikoNextPalette p) {
     final authState = ref.watch(authProvider);
     final host = authState.host ?? '';
     final token = authState.token ?? '';
-
-    // 使用已有的work信息（来自列表），详细信息加载后再更新
     final work = _detailedWork ?? widget.work;
-
-    // 封面图片组件
-    final effectiveHeroTag = widget.heroTag ?? 'work_cover_${widget.work.id}';
     final coverUrl = work.getCoverImageUrl(host, token: token);
+    final effectiveHeroTag = widget.heroTag ?? 'work_cover_${widget.work.id}';
     final displaySettings = ref.watch(workDetailDisplayProvider);
-    final showSubtitleBadge =
-        displaySettings.showSubtitleTag && work.hasSubtitle == true;
 
-    // 信息内容组件
-    final infoWidget = Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return RefreshIndicator(
+      onRefresh: _refreshWorkDetail,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
         children: [
-          // 标题（可长按复制）+ 内联字幕图标（紧跟标题最后一个字，不换行）
-          Consumer(
-            builder: (context, ref, _) {
-              final displaySettings = ref.watch(workDetailDisplayProvider);
-              return WorkTitleHeader(
-                title: work.title,
-                translatedTitle: _translatedTitle,
-                showTranslation: _showTranslation,
-                showTranslateButton: displaySettings.showTranslateButton,
-                isTranslating: _isTranslating,
-                showExternalLink:
-                    displaySettings.showExternalLinks && work.sourceUrl != null,
-                onTranslate: _translateTitle,
-                onOpenExternalLink: work.sourceUrl == null
-                    ? null
-                    : () => _openSourceUrl(work.sourceUrl!),
-                onCopy: (title) => _copyToClipboard(
-                  title,
-                  S.of(context).titleLabel,
+          // Top compact header (Screenshot 3)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ImageGalleryScreen(
+                        images: [
+                          {'url': coverUrl, 'title': work.title, 'hash': ''},
+                        ],
+                        initialIndex: 0,
+                      ),
+                    ),
+                  );
+                },
+                child: Hero(
+                  tag: effectiveHeroTag,
+                  child: Container(
+                    width: 108,
+                    height: 108,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border, width: 1),
+                      color: p.surface,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: PrivacyBlurCover(
+                      borderRadius: BorderRadius.circular(14),
+                      child: _showHDImage && _hdImageProvider != null
+                          ? Image(
+                              image: _hdImageProvider!,
+                              fit: BoxFit.cover,
+                            )
+                          : CachedNetworkImage(
+                              imageUrl: coverUrl,
+                              cacheKey: 'work_cover_${widget.work.id}',
+                              fit: BoxFit.cover,
+                              placeholder: (_, __) => _buildCoverPlaceholder(),
+                              errorWidget: (_, __, ___) =>
+                                  _buildCoverPlaceholder(),
+                            ),
+                    ),
+                  ),
                 ),
-              );
-            },
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GestureDetector(
+                      onLongPress: () => _copyToClipboard(
+                          work.title, S.of(context).titleLabel),
+                      child: Text(
+                        _showTranslation && _translatedTitle != null
+                            ? _translatedTitle!
+                            : work.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                    if (displaySettings.showRating &&
+                        work.rateAverage != null) ...[
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: () => _showRatingDetailDialog(work),
+                        child: Row(
+                          children: [
+                            for (var i = 0; i < 5; i++)
+                              Icon(
+                                i < work.rateAverage!.round()
+                                    ? Icons.star
+                                    : Icons.star_border,
+                                size: 16,
+                                color: p.orange,
+                              ),
+                            const SizedBox(width: 6),
+                            Text(
+                              work.rateAverage!.toStringAsFixed(1),
+                              style: TextStyle(
+                                color: p.muted,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        FlatBadgePill(
+                          label: work.displayId,
+                          color: p.surface2,
+                          textColor: p.muted,
+                        ),
+                        if (displaySettings.showAgeRating &&
+                            AgeRatingFormatter.hasValue(work.age))
+                          AgeRatingChip(age: work.age, compact: true),
+                        if (displaySettings.showReleaseDate &&
+                            work.release != null &&
+                            work.release!.isNotEmpty)
+                          FlatBadgePill(
+                            label: work.release!,
+                            color: p.surface2,
+                            textColor: p.muted,
+                          ),
+                        if (work.name != null && work.name!.isNotEmpty)
+                          CircleChip(
+                            circleId: work.circleId ?? 0,
+                            circleName: work.name!,
+                            fontSize: 11,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            borderRadius: 6,
+                          ),
+                        if (work.vas != null)
+                          for (final va in work.vas!.take(3))
+                            VaChip(
+                              va: va,
+                              fontSize: 11,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              borderRadius: 6,
+                            ),
+                      ],
+                    ),
+                    if (displaySettings.showDuration &&
+                        work.duration != null &&
+                        work.duration! > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '时长 ${formatDuration(Duration(seconds: work.duration!))}',
+                        style: TextStyle(color: p.dim, fontSize: 11.5),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
 
+          const SizedBox(height: 12),
           WorkDetailErrorBanner(
             message: _errorMessage,
             onRetry: _loadWorkDetail,
           ),
 
-          // 评分信息、价格、时长和销量
-          Consumer(
-            builder: (context, ref, _) {
-              final displaySettings = ref.watch(workDetailDisplayProvider);
-              return WorkStatsSection(
-                work: work,
-                currentRating: _currentRating,
-                showRating: displaySettings.showRating,
-                showPrice: displaySettings.showPrice,
-                showDuration: displaySettings.showDuration,
-                showSales: displaySettings.showSales,
-                onShowRatingDetails: () => _showRatingDetailDialog(work),
-                onShowProgress: _showProgressDialog,
-              );
-            },
+          // 2x2 Flat Action Grid (Screenshot 3)
+          Row(
+            children: [
+              Expanded(
+                child: _actionTile(
+                  p,
+                  icon: _currentProgress != null
+                      ? Icons.favorite
+                      : Icons.favorite_border,
+                  iconColor: _currentProgress != null ? p.red : p.text,
+                  label: _currentProgress != null ? '已收藏' : '收藏',
+                  onTap: _showProgressDialog,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _actionTile(
+                  p,
+                  icon: Icons.translate,
+                  iconColor: _showTranslation ? p.accent : p.text,
+                  label: _isTranslating ? '翻译中...' : '翻译',
+                  onTap: _translateTitle,
+                ),
+              ),
+            ],
           ),
-
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _actionTile(
+                  p,
+                  icon: Icons.playlist_add,
+                  iconColor: p.text,
+                  label: '添加至歌单',
+                  onTap: () => AddToPlaylistDialog.show(
+                    context: context,
+                    workId: work.id,
+                    workTitle: work.title,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _actionTile(
+                  p,
+                  icon: Icons.download_outlined,
+                  iconColor: p.text,
+                  label: '下载选中项目',
+                  onTap: _showFileSelectionDialog,
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
-
-          WorkCreatorChipsSection(
-            work: work,
-            onCopy: _copyToClipboard,
-          ),
 
           WorkTagChipsSection(
             tags: work.tags,
@@ -584,92 +761,77 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
             onAddTag: _showAddTagDialog,
           ),
 
-          Consumer(
-            builder: (context, ref, _) {
-              final displaySettings = ref.watch(workDetailDisplayProvider);
-              return WorkReleaseDateSection(
-                release: work.release,
-                visible: displaySettings.showReleaseDate,
-              );
-            },
-          ),
-
           OtherLanguageEditionsSection(
             editions: work.otherLanguageEditions,
             onEditionSelected: (edition) {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (context) => WorkDetailScreen(
-                    work: Work(
-                      id: edition.id,
-                      title: edition.title,
-                    ),
+                  builder: (_) => WorkDetailScreen(
+                    work: Work(id: edition.id, title: edition.title),
                   ),
                 ),
               );
             },
           ),
 
-          // 文件浏览器组件 - 移除固定高度，让它自由展开
-          FileExplorerWidget(
-            work: work,
-            controller: _fileExplorerController,
+          Text(
+            '曲目列表 (文件夹结构)',
+            style: TextStyle(
+              color: p.muted,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          FlatSectionCard(
+            radius: 16,
+            padding: const EdgeInsets.all(10),
+            child: FileExplorerWidget(
+              work: work,
+              controller: _fileExplorerController,
+            ),
           ),
 
-          // 相关推荐
+          const SizedBox(height: 16),
           RecommendationSection(work: work),
         ],
       ),
     );
+  }
 
-    return WorkDetailResponsiveLayout(
-      onRefresh: _refreshWorkDetail,
-      coverBuilder: (context, isLandscape) {
-        return WorkCoverFrame(
-          heroTag: effectiveHeroTag,
-          isLandscape: isLandscape,
-          showSubtitleBadge: showSubtitleBadge,
-          showAgeRating: displaySettings.showAgeRating,
-          age: work.age,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (context) => ImageGalleryScreen(
-                  images: [
-                    {
-                      'url': coverUrl,
-                      'title': work.title,
-                      'hash': '',
-                    },
-                  ],
-                  initialIndex: 0,
-                ),
+  Widget _actionTile(
+    KikoNextPalette p, {
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        height: 44,
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: p.border, width: 1),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 18, color: iconColor),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                color: p.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
               ),
-            );
-          },
-          layers: [
-            CachedNetworkImage(
-              imageUrl: coverUrl,
-              cacheKey: 'work_cover_${widget.work.id}',
-              fit: BoxFit.contain,
-              placeholder: (context, url) => _buildCoverPlaceholder(),
-              errorWidget: (context, url, error) => _buildCoverPlaceholder(),
-              fadeInDuration: Duration.zero,
-              fadeOutDuration: Duration.zero,
-              placeholderFadeInDuration: Duration.zero,
             ),
-            if (_showHDImage && _hdImageProvider != null)
-              Image(
-                image: _hdImageProvider!,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) {
-                  return const SizedBox.shrink();
-                },
-              ),
           ],
-        );
-      },
-      info: infoWidget,
+        ),
+      ),
     );
   }
 

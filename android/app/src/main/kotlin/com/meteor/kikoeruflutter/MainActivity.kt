@@ -2,6 +2,7 @@ package com.meteor.kikoeruflutter
 
 import android.content.Intent
 import android.view.WindowManager
+import com.kikonext.asr.LocalAsrPlugin
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -14,6 +15,7 @@ class MainActivity : AudioServiceActivity() {
     private var floatingLyricPlugin: FloatingLyricPlugin? = null
     private var audioHapticsBridge: AudioHapticsBridge? = null
     private var subtitleDirectoryPicker: SubtitleDirectoryPicker? = null
+    private var localAsrPlugin: LocalAsrPlugin? = null
     private val screenAwakeChannelName = "com.meteor.kikoeruflutter/screen_awake"
     private val systemProxyChannelName = "com.meteor.kikoeruflutter/system_proxy"
 
@@ -36,6 +38,7 @@ class MainActivity : AudioServiceActivity() {
             activity = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
+        localAsrPlugin = LocalAsrPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -98,6 +101,9 @@ class MainActivity : AudioServiceActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (localAsrPlugin?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (subtitleDirectoryPicker?.handleActivityResult(requestCode, resultCode, data) == true) {
             return
         }
@@ -111,6 +117,8 @@ class MainActivity : AudioServiceActivity() {
         audioHapticsBridge = null
         subtitleDirectoryPicker?.dispose()
         subtitleDirectoryPicker = null
+        localAsrPlugin?.dispose()
+        localAsrPlugin = null
         super.onDestroy()
     }
 }

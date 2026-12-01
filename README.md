@@ -1,142 +1,59 @@
-<div align="center">
-  <img src="assets/icons/app_icon_opaque.png" alt="KikoFlu" width="120" height="120">
+# KikoNext
 
-  # KikoFlu
+**KikoNext** (`v0.1.0`) is an Android client built on top of [KikoFlu](https://github.com/pa-jesusf/KikoFlu), combining a flat dark/light UI redesign inspired by Kikoeta with an offline on-device ASMR Japanese subtitle transcription pipeline.
 
-  [English](README_EN.md) | [日本語](README_JA.md) | 简体中文
-  
-  一个跨平台同人音声客户端，支持连接 Kikoeru 自建服务器或在线服务
+## Highlights
 
-  [![Flutter](https://img.shields.io/badge/Flutter-3.0+-02569B?logo=flutter)](https://flutter.dev)
-  [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
-  [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+### 1. Flat Visual Redesign
+- Unified flat surfaces (`elevation: 0`, `1px` crisp borders, `NoSplash.splashFactory`) via `KikoNextPalette` across dark (`#0B0E15` / `#131826`) and light (`#F2F5FB` / `#FFFFFF`) themes.
+- Streamlined 3-tab shell (`首页` / `收藏` / `更多`) with compact KikoNext header bar, search/filter pills, flat masonry & list work cards with online/local subtitle badges, flat player stage with `-10s` / `+10s` quick skip and volume loudness boost, compact work detail 2×2 action grid, and a unified **更多** hub (`播放历史`, `歌单`, `黑名单`, `随心听`, `下载`, `歌词库`, `本地听写`, `设置`).
 
+### 2. Local Offline ASMR Subtitle Transcription
+Runs completely on-device on Android arm64 without external ASR servers:
+1. **Stereo Decode & VAD Segmentation**: Decodes audio tracks (`wav`, `flac`, `mp3`, `m4a`, `ogg`, `aac`) to 16 kHz stereo PCM, computes 50 Hz Stereo PCEN features, and segments speech with the bundled **AsmrTinyCrnn V3 R18** (`asmr_tiny_crnn_v3_r18_final.onnx`, ONNX Runtime `1.29.0`).
+2. **Whisper / Galgame ASR Inference**: Feeds segmented speech clips to `llama.cpp` (`b12470`, `libqwen_llama_server.so`) running **Qwen3-ASR-0.6B-JA-Anime-Galgame-Q8_0** (`mradermacher/Qwen3-ASR-0.6B-JA-Anime-Galgame-GGUF`, pinned HuggingFace revision `2efed6929be6178c8420452ee94ffaf8c139d334`).
+3. **Foreground Queue & Watchdogs**: Supports queued background transcription (`LocalAsrService`), repetition guard, Real-Time Factor (RTF) watchdog (`foreground`, `balanced`, `full_speed` presets), self-test probes, idle model unload, and automatic saving + binding of generated `.lrc` / `.vtt` subtitles directly into KikoNext's subtitle library and active lyric view.
 
-</div>
+## Build Flavors (Android `arm64-v8a`)
 
-<div align="center">
-  <img src="screenshots/8.png" width="900" alt="KikoFlu 截图">
-</div>
+| Flavor | Target Devices | Inference Runtime | Package ID |
+| --- | --- | --- | --- |
+| `snapdragon` | Qualcomm Snapdragon arm64 devices (Snapdragon 8xx / 8 Elite, etc.) | `llama.cpp b12470` Snapdragon runtime (Hexagon HTP0 + QNN + OpenCL + CPU fallback) & `onnxruntime-android-qnn:1.29.0` | `com.kikonext.app` |
+| `cpu` | Universal Android `arm64-v8a` devices | `llama.cpp b12470` CPU-only runtime & `onnxruntime-android:1.29.0` | `com.kikonext.app` |
 
-## 特性
+> **Note**: Both APKs bundle `asmr_tiny_crnn_v3_r18_final.onnx` inside APK assets. On first use, open **更多 → 本地听写 → 模型与引擎** to download or import the two pinned `Qwen3-ASR-0.6B-JA-Anime-Galgame-GGUF` (`Q8_0` + `mmproj-Q8_0`) files (~814 MiB total, SHA-256 verified automatically).
 
-### 🎵 媒体播放
-- 后台播放与自动缓存机制
-- 迷你播放器、播放项目与播放进度持久化
-- 倍速播放
-- 单曲循环、列表循环、随机播放
-- 全局音频增益（支持衰减与增强）
-- 音频触感反馈(Beta)：移动端根据声音特征控制设备振动
-- 多媒体支持：音频、视频、文本、图片、PDF 等
-- 支持整个作品或选择性下载，并发下载管理
-- 离线下载搜索与排序
-- 本地导入作品元数据识别
+## Building from Source
 
-### 📝 字幕系统
-- 自动字幕加载
-- 字幕导入、编辑、调轴
-- 支持 `.vtt`、`.srt`、`.lrc`、`.txt`、`.ass`、`.ssa`、`.sub`、`.idx`、`.sbv`、`.dfxp`、`.ttml`
-- 字幕翻译（播放时实时翻译歌词/台词）
-- 播放器内翻译当前播放字幕，完成后立即显示并保存
-- 歌词/字幕全屏显示
-- 字幕库（SQLite 索引，快速检索）
-- 支持保存目录修改，跨硬盘拷贝
+### Prerequisites
+- Flutter `>= 3.44.1` (tested with Flutter `3.50.1` / Dart `3.14.0`)
+- JDK 17
+- Android SDK `compileSdk 36` (`minSdk 33`, `targetSdk 36`)
+- Pinned `llama.cpp b12470` Android runtimes staged via `Stage-PinnedRuntime.ps1`
 
-### 🎨 界面
-- 全平台支持（Android / iOS / Windows / macOS / Linux）
-- Material Design 3 设计规范
-- 液态玻璃导航栏与迷你播放器；Apple 系 26+ 平台默认开启，其他平台提供兼容模式
-- 横屏模式支持
-- 明暗主题自适应
-- 标题、文件目录、文本文件翻译
-- 标签自动翻译（中/英/日）
-- 防社死模式
-- 评分系统
-- 推荐作品功能
+### 1. Stage Pinned Native Runtimes
+From the repository root on Windows PowerShell:
 
-### 🔍 搜索
-- 高级搜索，支持多标签 / 排除标签
-- 多维度筛选（标签、评分、发售日期等）
-- 完整作品信息展示
-
-### 🌐 国际化
-- 简体中文 / 繁體中文 / English / 日本語 / Русский
-- 多形式、多语言翻译支持
-
-### ⚙️ 设置
-- 多账户支持
-- 自定义服务器地址（[使用指南](https://github.com/pa-jesusf/KikoFlu/wiki/%E4%BD%BF%E7%94%A8%E8%87%AA%E5%BB%BA%E5%90%8E%E7%AB%AF%E6%9C%8D%E5%8A%A1%E5%99%A8)），可测试连接延迟
-- 自定义缓存大小限制与清理策略
-- 主题模式、配色方案自由选择
-- 翻译目标语言可单独设置，LLM 模式支持自定义目标语言
-- 字幕库优先级、音频格式偏好、预加载与音频增益等播放设置
-- 丰富的界面自定义选项
-- 应用内日志系统（支持导出）
-- 更新检查
-
-### 📝 悬浮字幕
-- Android、iOS、Windows、macOS、Linux 均支持悬浮字幕
-- Android 支持锁定 / 解锁与触控穿透，桌面端支持点击穿透
-- iOS 使用系统画中画显示悬浮字幕
-
----
-
-## 下载
-
-前往 [Releases](https://github.com/pa-jesusf/KikoFlu/releases/latest) 下载最新版本。
-
-支持平台：Android（universal / arm64-v8a）、iOS（未签名 IPA）、Windows（安装包 / 便携版）、macOS（DMG）、Linux（x64 / arm64）
-
-### AltStore / SideStore
-
-iOS 用户可通过 AltStore 或 SideStore 添加软件源来安装和更新 KikoFlu：
-
-**源地址：** `https://raw.githubusercontent.com/pa-jesusf/KikoFlu/main/altstore-source.json`
-
----
-
-## 源码构建
-
-### 环境要求
-- Flutter SDK 3.44.1+
-- Dart SDK 3.12.1+
-
-```bash
-git clone https://github.com/pa-jesusf/KikoFlu.git
-cd KikoFlu
-flutter pub get
+```powershell
+.\Stage-PinnedRuntime.ps1 -Variant all
 ```
 
-### 构建命令
+Checksums are verified against `Runtime-SHA256.txt` (`snapdragon`) and `Runtime-CPU-SHA256.txt` (`cpu`).
 
-| 平台 | 命令 |
-|------|------|
-| Android | `flutter build apk --release --split-per-abi` |
-| Windows | `flutter build windows --release` |
-| macOS | `flutter build macos --release` |
-| Linux | `flutter build linux --release` |
-| iOS | `./build_ios_xcode.sh` |
+### 2. Run Verification & Build Release APKs
 
----
+```powershell
+flutter pub get
+flutter gen-l10n
+cd android
+.\gradlew.bat :app:verifyPinnedRuntime :app:verifyPinnedCpuRuntime :app:testSnapdragonDebugUnitTest :app:testCpuDebugUnitTest
+cd ..
+flutter build apk --release --flavor snapdragon --target-platform android-arm64
+flutter build apk --release --flavor cpu --target-platform android-arm64
+```
 
-## 相关项目
-
-- [Kikoeru](https://github.com/Number178/kikoeru-express) — 自建后端服务器
-- [asmr.one](https://www.asmr.one) — 在线服务
-
-## 开源协议
-
-[GPL-3.0 License](LICENSE)
-
-## 联系方式
-
-- **问题反馈**：[Issues](https://github.com/pa-jesusf/KikoFlu/issues)
-- **交流群组**：[Telegram](https://t.me/+PrkiN-pZrXs4ZTU1)
-
----
-
-<div align="center">
-
-  **如果这个项目对你有帮助，请给个 ⭐ Star 支持一下！**
-
-</div>
+## Credits & Upstream Projects
+- **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** — Upstream Flutter Kikoeru client foundation
+- **AsmrSegmenter (`AsmrTinyCrnn V3 R18`)** — 50 Hz Stereo PCEN ASMR speech segmentation model
+- **[Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)** / **`Qwen3-ASR-0.6B-JA-Anime-Galgame`** (`jaykwok` / `mradermacher` GGUF quantization) — Japanese anime/galgame speech recognition model
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** (`b12470`) & **ONNX Runtime (`1.29.0`)** — On-device inference runtimes

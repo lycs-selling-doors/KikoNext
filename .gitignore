@@ -118,3 +118,12 @@ logs
 
 # FVM Version Cache
 .fvm/
+
+# KikoNext local ASR staged runtimes, models, and release bundles
+/android/app/runtime/
+/android/app/runtime-cpu/
+/build/release-*/
+*.gguf
+*.gguf.part
+*.apk
+*.aab

@@ -13,6 +13,7 @@ import '../providers/lyric_provider.dart';
 import '../providers/player_lyric_style_provider.dart';
 import '../providers/settings_provider.dart';
 import '../screens/audio_player_screen.dart';
+import '../utils/kiko_next_palette.dart';
 import '../utils/local_file_url.dart';
 import 'privacy_blur_cover.dart';
 import 'volume_control.dart';
@@ -135,24 +136,20 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                   isPlaying && hasLyrics && currentLyric != null;
               final playerHeight = shouldShowLyric ? 88.0 : 72.0;
 
+              final p = context.kikoPalette;
               final playerContent = Container(
                 height: playerHeight,
-                decoration: BoxDecoration(
-                  color: useLiquidGlass
-                      ? Colors.transparent
-                      : Theme.of(context).colorScheme.surface,
-                  border: useLiquidGlass
-                      ? null
-                      : Border(
-                          top: BorderSide(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .outline
-                                .withValues(alpha: 0.2),
-                            width: 1,
-                          ),
-                        ),
-                ),
+                margin: useLiquidGlass
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                decoration: useLiquidGlass
+                    ? const BoxDecoration(color: Colors.transparent)
+                    : BoxDecoration(
+                        color: p.mini,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.border, width: 1),
+                      ),
+                clipBehavior: Clip.antiAlias,
                 child: Column(
                   children: [
                     // Lyric display and progress bar wrapped in gesture detector
@@ -399,33 +396,45 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                 ),
                                 if (isTrackLoading)
                                   const SizedBox(
-                                    width: 28,
-                                    height: 28,
+                                    width: 34,
+                                    height: 34,
                                     child: Padding(
-                                      padding: EdgeInsets.all(2),
+                                      padding: EdgeInsets.all(6),
                                       child: CircularProgressIndicator(
-                                          strokeWidth: 2.5),
+                                          strokeWidth: 2.2),
                                     ),
                                   )
                                 else
-                                  IconButton(
-                                    onPressed: () {
-                                      if (isPlaying) {
-                                        ref
-                                            .read(audioPlayerControllerProvider
-                                                .notifier)
-                                            .pause();
-                                      } else {
-                                        ref
-                                            .read(audioPlayerControllerProvider
-                                                .notifier)
-                                            .play();
-                                      }
-                                    },
-                                    icon: Icon(isPlaying
-                                        ? Icons.pause
-                                        : Icons.play_arrow),
-                                    iconSize: 28,
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: p.text,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: IconButton(
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () {
+                                        if (isPlaying) {
+                                          ref
+                                              .read(audioPlayerControllerProvider
+                                                  .notifier)
+                                              .pause();
+                                        } else {
+                                          ref
+                                              .read(audioPlayerControllerProvider
+                                                  .notifier)
+                                              .play();
+                                        }
+                                      },
+                                      icon: Icon(
+                                        isPlaying
+                                            ? Icons.pause
+                                            : Icons.play_arrow,
+                                        color: p.bg,
+                                      ),
+                                      iconSize: 20,
+                                    ),
                                   ),
                                 IconButton(
                                   onPressed: () async {
@@ -447,8 +456,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                       );
                                     }
                                   },
-                                  icon: const Icon(Icons.skip_next),
-                                  iconSize: 24,
+                                  icon: Icon(Icons.skip_next, color: p.text),
+                                  iconSize: 22,
                                 ),
                                 // Volume control (desktop platforms only)
                                 Consumer(

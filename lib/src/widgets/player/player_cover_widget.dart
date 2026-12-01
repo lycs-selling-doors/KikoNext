@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../models/audio_track.dart';
+import '../../utils/kiko_next_palette.dart';
 import '../../utils/local_file_url.dart';
 import '../privacy_blur_cover.dart';
 
-/// 播放器封面组件
+/// Flat KikoNext 播放器封面组件（支持 -10s / +10s 叠层快捷跳转）
 class PlayerCoverWidget extends StatelessWidget {
   final AudioTrack track;
   final String? workCoverUrl;
   final bool isLandscape;
   final VoidCallback? onTap;
+  final VoidCallback? onSeekBackward;
+  final VoidCallback? onSeekForward;
 
   const PlayerCoverWidget({
     super.key,
@@ -19,20 +22,26 @@ class PlayerCoverWidget extends StatelessWidget {
     this.workCoverUrl,
     this.isLandscape = false,
     this.onTap,
+    this.onSeekBackward,
+    this.onSeekForward,
   });
 
-  // 判断是否为本地文件路径
-  bool _isLocalFile(String? url) {
-    return LocalFileUrl.isLocalFileUrl(url);
-  }
+  bool _isLocalFile(String? url) => LocalFileUrl.isLocalFileUrl(url);
 
-  // 从 file:// URL 获取本地文件路径
-  String _getLocalPath(String fileUrl) {
-    return LocalFileUrl.pathFromUrl(fileUrl) ?? fileUrl;
-  }
+  String _getLocalPath(String fileUrl) =>
+      LocalFileUrl.pathFromUrl(fileUrl) ?? fileUrl;
 
   @override
   Widget build(BuildContext context) {
+    final p = context.kikoPalette;
+    final coverSource = workCoverUrl ?? track.artworkUrl;
+    final maxWidth = isLandscape
+        ? MediaQuery.of(context).size.width * 0.34
+        : MediaQuery.of(context).size.width - 64;
+    final maxHeight = isLandscape
+        ? MediaQuery.of(context).size.height * 0.56
+        : MediaQuery.of(context).size.height * 0.36;
+
     return GestureDetector(
       onTap: onTap,
       child: Center(
@@ -40,82 +49,112 @@ class PlayerCoverWidget extends StatelessWidget {
           tag: 'audio_player_artwork_${track.id}',
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: isLandscape
-                  ? MediaQuery.of(context).size.width * 0.35
-                  : MediaQuery.of(context).size.width - 48,
-              maxHeight: isLandscape
-                  ? MediaQuery.of(context).size.height * 0.6
-                  : MediaQuery.of(context).size.height * 0.4,
+              maxWidth: maxWidth,
+              maxHeight: maxHeight,
             ),
-            child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: (workCoverUrl ?? track.artworkUrl) != null
-                  ? PrivacyBlurCover(
-                      borderRadius: BorderRadius.circular(16),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: _isLocalFile(workCoverUrl ?? track.artworkUrl)
+            child: AspectRatio(
+              aspectRatio: 1,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: p.surface,
+                  border: Border.all(color: p.border, width: 1),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (coverSource != null)
+                      PrivacyBlurCover(
+                        borderRadius: BorderRadius.circular(18),
+                        child: _isLocalFile(coverSource)
                             ? Image.file(
-                                File(_getLocalPath(
-                                    (workCoverUrl ?? track.artworkUrl)!)),
-                                fit: BoxFit.contain,
-                                errorBuilder: (context, error, stackTrace) {
-                                  return Padding(
-                                    padding: const EdgeInsets.all(40),
-                                    child: Icon(
-                                      Icons.album,
-                                      size: isLandscape ? 80 : 120,
-                                    ),
-                                  );
-                                },
+                                File(_getLocalPath(coverSource)),
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    _fallbackIcon(p),
                               )
                             : CachedNetworkImage(
-                                imageUrl: (workCoverUrl ?? track.artworkUrl)!,
-                                // 使用workId作为cacheKey，与作品详情页保持一致，避免token变化导致重新下载
+                                imageUrl: coverSource,
                                 cacheKey: track.workId != null
                                     ? 'work_cover_${track.workId}'
                                     : null,
-                                fit: BoxFit.contain,
-                                errorWidget: (context, url, error) {
-                                  return Padding(
-                                    padding: const EdgeInsets.all(40),
-                                    child: Icon(
-                                      Icons.album,
-                                      size: isLandscape ? 80 : 120,
-                                    ),
-                                  );
-                                },
-                                placeholder: (context, url) {
-                                  return Padding(
-                                    padding: const EdgeInsets.all(40),
-                                    child: Icon(
-                                      Icons.album,
-                                      size: isLandscape ? 80 : 120,
-                                    ),
-                                  );
-                                },
+                                fit: BoxFit.cover,
+                                errorWidget: (_, __, ___) =>
+                                    _fallbackIcon(p),
+                                placeholder: (_, __) => _fallbackIcon(p),
                               ),
+                      )
+                    else
+                      _fallbackIcon(p),
+                    if (onSeekBackward != null)
+                      Positioned(
+                        left: 12,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: _SeekOverlayButton(
+                            icon: Icons.replay_10,
+                            onTap: onSeekBackward!,
+                          ),
+                        ),
                       ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Icon(
-                        Icons.album,
-                        size: isLandscape ? 80 : 120,
+                    if (onSeekForward != null)
+                      Positioned(
+                        right: 12,
+                        top: 0,
+                        bottom: 0,
+                        child: Center(
+                          child: _SeekOverlayButton(
+                            icon: Icons.forward_10,
+                            onTap: onSeekForward!,
+                          ),
+                        ),
                       ),
-                    ),
+                  ],
+                ),
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fallbackIcon(KikoNextPalette p) {
+    return Container(
+      color: p.surface2,
+      child: Center(
+        child: Icon(
+          Icons.album,
+          size: isLandscape ? 72 : 96,
+          color: p.dim,
+        ),
+      ),
+    );
+  }
+}
+
+class _SeekOverlayButton extends StatelessWidget {
+  const _SeekOverlayButton({
+    required this.icon,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0x880B0E15),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Icon(icon, color: Colors.white, size: 22),
         ),
       ),
     );

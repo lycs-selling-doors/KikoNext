@@ -1,0 +1,599 @@
+package com.kikonext.asr;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import okhttp3.Call;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class LocalAsrService extends Service {
+    private static final String CHANNEL = "kikonext_local_asr";
+    private static final int NOTIFICATION = 0x4b41;
+    private static final int CHUNK_FRAMES = 800;
+    private static final List<String> TEMP_FILES = List.of("audio.part", "audio", "stereo-16k.pcm", "vad.bin");
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private AsrEnvironment asr;
+    private volatile boolean destroyed;
+    private volatile Job active;
+    private int startId;
+
+    private record Input(String jobId, String workId, String trackId, String trackTitle, String sourceType,
+                         String source, Map<String, String> headers, String directory, String baseName) {
+        static Input parse(Map<?, ?> args) {
+            String sourceType = string(args, "sourceType");
+            if (!"url".equals(sourceType) && !"file".equals(sourceType)) throw new IllegalArgumentException("Invalid sourceType");
+            Map<String, String> headers = new LinkedHashMap<>();
+            if (args.get("headers") != null) {
+                if (!(args.get("headers") instanceof Map<?, ?> raw)) throw new IllegalArgumentException("Invalid headers");
+                raw.forEach((key, value) -> {
+                    if (!(key instanceof String name) || !(value instanceof String text)) {
+                        throw new IllegalArgumentException("Expected string HTTP headers");
+                    }
+                    headers.put(name, text);
+                });
+            }
+            String output = string(args, "outputBaseName");
+            if (output.contains("/") || output.contains("\\") || output.equals(".") || output.equals("..")) {
+                throw new IllegalArgumentException("outputBaseName must be a file name");
+            }
+            String source = string(args, "sourcePathOrUrl");
+            if ("url".equals(sourceType) && okhttp3.HttpUrl.parse(source) == null) {
+                throw new IllegalArgumentException("Expected an HTTP(S) source URL");
+            }
+            Object workId = args.get("workId");
+            if (workId != null && !(workId instanceof String)) throw new IllegalArgumentException("Invalid workId");
+            return new Input(string(args, "jobId"), (String) workId, string(args, "trackId"),
+                    string(args, "trackTitle"), sourceType, source, Map.copyOf(headers), string(args, "outputDir"), output);
+        }
+    }
+
+    private static String string(Map<?, ?> args, String key) {
+        if (!(args.get(key) instanceof String value) || value.isBlank()) throw new IllegalArgumentException("Missing " + key);
+        return value;
+    }
+
+    private static final class Job {
+        final Input input;
+        final long created = System.currentTimeMillis();
+        final AtomicReference<Call> call = new AtomicReference<>();
+        final List<SubtitleWriter.Cue> cues = new ArrayList<>();
+        final Map<String, RtfWatchdog> watchdogs = new LinkedHashMap<>();
+        volatile int epoch;
+        long updated = created;
+        long lastProgress;
+        String stage = "queued";
+        String backend, lrc, vtt, error;
+        Double latest, average;
+        double rtfSum, progress;
+        int completed, total, attemptsMeasured;
+        boolean reloadedClip;
+        Path directory;
+        StereoAudioDecoder.Decoded decoded;
+        List<AsmrSegmenter.SpeechSegment> clips;
+
+        Job(Input input) { this.input = input; }
+
+        boolean terminal() {
+            return "completed".equals(stage) || "failed".equals(stage) || "cancelled".equals(stage);
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("jobId", input.jobId());
+            map.put("workId", input.workId());
+            map.put("trackId", input.trackId());
+            map.put("trackTitle", input.trackTitle());
+            map.put("stage", stage);
+            map.put("progress", progress);
+            map.put("completedClips", completed);
+            map.put("totalClips", total);
+            map.put("latestRtf", latest);
+            map.put("avgRtf", average);
+            map.put("backend", backend);
+            map.put("lrcPath", lrc);
+            map.put("vttPath", vtt);
+            map.put("error", error);
+            map.put("createdAtMs", created);
+            map.put("updatedAtMs", updated);
+            return map;
+        }
+
+        void cancelCall() {
+            Call request = call.get();
+            if (request != null) request.cancel();
+        }
+
+        void cleanup() {
+            if (directory == null) return;
+            cleanupTemp(directory);
+            directory = null;
+            decoded = null;
+            clips = null;
+            cues.clear();
+            watchdogs.clear();
+        }
+    }
+
+    private record Run(Job job, int epoch) {}
+
+    static final class Queue {
+        private final Context context;
+        private final AsrEnvironment asr;
+        private final SharedPreferences history;
+        private final Map<String, Job> live = new LinkedHashMap<>();
+        private final Map<String, Map<String, Object>> previous = new LinkedHashMap<>();
+        private Job running;
+        private boolean cacheChecked;
+
+        Queue(Context context, AsrEnvironment asr) {
+            this.context = context;
+            this.asr = asr;
+            history = context.getSharedPreferences("kikonext_asr_jobs", MODE_PRIVATE);
+            restore();
+        }
+
+        synchronized Map<String, Object> enqueue(Map<?, ?> args) {
+            Input input = Input.parse(args);
+            if (live.containsKey(input.jobId())) return live.get(input.jobId()).toMap();
+            if (previous.containsKey(input.jobId())) return previous.get(input.jobId());
+            Job job = new Job(input);
+            live.put(input.jobId(), job);
+            publish(job, true);
+            startService(job);
+            return job.toMap();
+        }
+
+        synchronized boolean pause(String id) {
+            Job job = live.get(id);
+            if (job == null || job.terminal() || "paused".equals(job.stage) || "writing_subtitles".equals(job.stage)) return false;
+            job.epoch++;
+            job.stage = "paused";
+            job.cancelCall();
+            publish(job, true);
+            return true;
+        }
+
+        synchronized boolean resume(String id) {
+            Job job = live.get(id);
+            if (job == null || !"paused".equals(job.stage)) return false;
+            job.stage = "queued";
+            publish(job, true);
+            startService(job);
+            return !job.terminal();
+        }
+
+        synchronized boolean cancel(String id) {
+            Job job = live.get(id);
+            if (job == null || job.terminal() || "writing_subtitles".equals(job.stage)) return false;
+            job.epoch++;
+            job.stage = "cancelled";
+            job.cancelCall();
+            publish(job, true);
+            if (running != job) retire(job);
+            return true;
+        }
+
+        private void startService(Job job) {
+            try {
+                context.startForegroundService(new Intent(context, LocalAsrService.class));
+            } catch (RuntimeException failure) {
+                job.stage = "failed";
+                job.error = "Android could not start the Local ASR foreground service";
+                publish(job, true);
+                if (running != job) retire(job);
+            }
+        }
+
+        synchronized List<Map<String, Object>> get() {
+            var snapshots = new ArrayList<>(previous.values());
+            live.values().forEach(job -> snapshots.add(job.toMap()));
+            snapshots.sort((a, b) -> Long.compare((Long) a.get("createdAtMs"), (Long) b.get("createdAtMs")));
+            return snapshots;
+        }
+
+        synchronized Run next() {
+            if (running != null) return null;
+            for (Job job : live.values()) {
+                if ("queued".equals(job.stage)) {
+                    running = job;
+                    return new Run(job, job.epoch);
+                }
+            }
+            return null;
+        }
+
+        synchronized void clearAbandonedCache() {
+            if (cacheChecked) return;
+            cacheChecked = true;
+            File root = new File(context.getCacheDir(), "local-asr");
+            File[] entries = root.listFiles((directory, name) -> name.startsWith("job-"));
+            if (entries != null) for (File entry : entries) cleanupTemp(entry.toPath());
+        }
+
+        synchronized boolean hasWork() {
+            return running != null || live.values().stream().anyMatch(job -> "queued".equals(job.stage));
+        }
+
+        synchronized void stopPending(String reason) {
+            for (Job job : List.copyOf(live.values())) {
+                if (job != running && "queued".equals(job.stage)) {
+                    fail(job, job.epoch, reason);
+                    retire(job);
+                }
+            }
+        }
+
+        synchronized void release(Job job) {
+            if (job == running) running = null;
+            if (job.terminal()) retire(job);
+        }
+
+        private void retire(Job job) {
+            live.remove(job.input.jobId(), job);
+            previous.put(job.input.jobId(), job.toMap());
+            job.cleanup();
+        }
+
+        synchronized void progress(Job job, Runnable check, double value) {
+            check.run();
+            long now = System.nanoTime();
+            job.progress = Math.max(job.progress, Math.min(1, value));
+            if (now - job.lastProgress >= 300_000_000L) {
+                job.lastProgress = now;
+                publish(job, false);
+            }
+        }
+
+        synchronized void stage(Job job, Runnable check, String stage, double progress) {
+            check.run();
+            job.stage = stage;
+            job.progress = Math.max(job.progress, progress);
+            publish(job, true);
+        }
+
+        synchronized void backend(Job job, Runnable check, String backend) {
+            check.run();
+            if (!backend.equals(job.backend)) {
+                job.backend = backend;
+                publish(job, true);
+            }
+        }
+
+        synchronized void segmented(Job job, Runnable check, List<AsmrSegmenter.SpeechSegment> clips) {
+            check.run();
+            job.clips = clips;
+            job.total = clips.size();
+            publish(job, true);
+        }
+
+        synchronized void accept(Job job, Runnable check, AsmrSegmenter.SpeechSegment clip,
+                                 LlamaAsrEngine.Recognition result, double rtf) {
+            check.run();
+            job.stage = "transcribing";
+            job.completed++;
+            job.reloadedClip = false;
+            if (result != null) {
+                job.latest = rtf;
+                job.rtfSum += rtf;
+                job.average = job.rtfSum / ++job.attemptsMeasured;
+                if (!result.text().isBlank()) {
+                    double end = Math.min(clip.endMs(), job.decoded.totalSamples() * 1000.0 / StereoAudioDecoder.RATE);
+                    job.cues.add(new SubtitleWriter.Cue(clip.startMs(), end, result.text()));
+                    asr.emit(Map.of("type", "segment_emitted", "jobId", job.input.jobId(), "trackId", job.input.trackId(),
+                            "startMs", clip.startMs(), "endMs", end, "text", result.text(), "channel", clip.channel(), "rtf", rtf));
+                }
+            }
+            job.progress = Math.max(job.progress, .4 + .55 * job.completed / job.total);
+            publish(job, true);
+        }
+
+        synchronized void complete(Job job, SubtitleWriter.Paths paths) {
+            job.lrc = paths.lrc().toAbsolutePath().toString();
+            job.vtt = paths.vtt().toAbsolutePath().toString();
+            job.stage = "completed";
+            job.progress = 1;
+            publish(job, true);
+        }
+
+        synchronized void fail(Job job, int epoch, String message) {
+            if (job.epoch != epoch || job.terminal()) return;
+            job.stage = "failed";
+            job.error = message;
+            asr.log.add("ERROR", "Local ASR", message);
+            publish(job, true);
+        }
+
+        private void publish(Job job, boolean persist) {
+            job.updated = System.currentTimeMillis();
+            Map<String, Object> snapshot = job.toMap();
+            if (persist) history.edit().putString(job.input.jobId(), serialize(snapshot)).apply();
+            asr.emit(Map.of("type", "job_update", "job", snapshot));
+        }
+
+        private static String serialize(Map<String, Object> map) {
+            JSONObject json = new JSONObject();
+            try {
+                for (var entry : map.entrySet()) {
+                    json.put(entry.getKey(), entry.getValue() == null ? JSONObject.NULL : entry.getValue());
+                }
+                return json.toString();
+            } catch (JSONException invalid) {
+                throw new IllegalStateException(invalid);
+            }
+        }
+
+        private void restore() {
+            history.getAll().forEach((id, stored) -> {
+                if (!(stored instanceof String value)) return;
+                try {
+                    JSONObject json = new JSONObject(value);
+                    Map<String, Object> map = new LinkedHashMap<>();
+                    for (var keys = json.keys(); keys.hasNext();) {
+                        String key = keys.next();
+                        map.put(key, json.isNull(key) ? null : json.get(key));
+                    }
+                    map.put("createdAtMs", json.getLong("createdAtMs"));
+                    if (!List.of("completed", "failed", "cancelled").contains(json.optString("stage"))) {
+                        map.put("stage", "failed");
+                        map.put("error", "Local ASR was interrupted when the app process stopped");
+                        map.put("updatedAtMs", System.currentTimeMillis());
+                        history.edit().putString(id, serialize(map)).apply();
+                    }
+                    previous.put(id, map);
+                } catch (JSONException ignored) {
+                    // An invalid history entry cannot be resumed.
+                }
+            });
+        }
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        asr = AsrEnvironment.get(this);
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Local ASR", NotificationManager.IMPORTANCE_LOW));
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        startId = id;
+        startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        worker.execute(this::drain);
+        return START_NOT_STICKY;
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onTimeout(int id, int type) {
+        destroyed = true;
+        Job job = active;
+        if (job != null) job.cancelCall();
+        asr.jobs.stopPending("Android reached the foreground data-sync time limit");
+        stopSelf(id);
+    }
+
+    @Override public void onDestroy() {
+        destroyed = true;
+        Job job = active;
+        if (job != null) job.cancelCall();
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    private Notification notification() {
+        return new Notification.Builder(this, CHANNEL)
+                .setContentTitle("KikoNext Local ASR")
+                .setContentText("Processing the transcription queue")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setOngoing(true).setOnlyAlertOnce(true).build();
+    }
+
+    private void drain() {
+        asr.jobs.clearAbandonedCache();
+        while (!destroyed) {
+            Run run = asr.jobs.next();
+            if (run == null) break;
+            Job job = run.job();
+            active = job;
+            int epoch = run.epoch();
+            var wakeLock = getSystemService(PowerManager.class).newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK, "KikoNext:LocalAsr");
+            try {
+                Runnable checkpoint = () -> {
+                    if (destroyed || job.epoch != epoch) throw new CancellationException();
+                };
+                wakeLock.acquire();
+                runJob(job, checkpoint);
+            } catch (CancellationException stopped) {
+                if (destroyed) asr.jobs.fail(job, epoch, "The Local ASR service stopped");
+            } catch (Exception failure) {
+                String message = failure instanceof IOException ? failure.getMessage() : "Local ASR failed: " + failure.getClass().getSimpleName();
+                asr.jobs.fail(job, epoch, message == null ? "Local ASR failed" : message);
+            } finally {
+                if (wakeLock.isHeld()) wakeLock.release();
+                active = null;
+                asr.jobs.release(job);
+            }
+        }
+        asr.main.post(() -> {
+            if (!destroyed && !asr.jobs.hasWork()) stopSelfResult(startId);
+        });
+    }
+
+    private void runJob(Job job, Runnable check) throws Exception {
+        check.run();
+        if (job.directory == null) {
+            Path root = getCacheDir().toPath().resolve("local-asr");
+            Files.createDirectories(root);
+            job.directory = Files.createTempDirectory(root, "job-");
+        }
+        if (job.decoded == null) {
+            File source = "url".equals(job.input.sourceType()) ? downloadAudio(job, check) : new File(job.input.source());
+            asr.jobs.stage(job, check, "decoding_stereo", .12);
+            job.decoded = StereoAudioDecoder.decode(source, job.directory.resolve("stereo-16k.pcm").toFile(), check,
+                    value -> asr.jobs.progress(job, check, .12 + .16 * clamp(value)));
+            if ("url".equals(job.input.sourceType())) Files.deleteIfExists(source.toPath());
+        }
+        if (job.clips == null) {
+            asr.jobs.stage(job, check, "vad_segmenting", .28);
+            asr.jobs.segmented(job, check, segment(job, check));
+        }
+        if (job.completed < job.total) {
+            asr.jobs.stage(job, check, "loading_model", .36);
+            asr.jobs.backend(job, check, asr.engine.ensureLoaded(asr.settings.get(), check));
+            asr.jobs.stage(job, check, "transcribing", .4);
+            for (int i = job.completed; i < job.total; i++) {
+                check.run();
+                if (i > 0) gap(asr.settings.get().preset().bulkGapMillis(), check);
+                var clip = job.clips.get(i);
+                byte[] pcm = StereoAudioDecoder.readSegmentMono(job.decoded.pcmFile(), job.decoded.totalSamples(), clip);
+                transcribe(job, clip, pcm, check);
+            }
+        }
+        asr.jobs.stage(job, check, "writing_subtitles", .95);
+        var paths = SubtitleWriter.write(Path.of(job.input.directory()), job.input.baseName(), job.cues);
+        asr.jobs.complete(job, paths);
+    }
+
+    private File downloadAudio(Job job, Runnable check) throws IOException {
+        Path audio = job.directory.resolve("audio");
+        if (Files.isRegularFile(audio)) return audio.toFile();
+        asr.jobs.stage(job, check, "downloading_audio", 0);
+        Path part = job.directory.resolve("audio.part");
+        for (int attempt = 1; ; attempt++) {
+            try {
+                ResumableDownload.get(asr.http, job.input.source(), job.input.headers(), part.toFile(), -1, job.call,
+                        check, (bytes, total) -> {
+                            if (total > 0) asr.jobs.progress(job, check, .12 * bytes / total);
+                        });
+                SubtitleWriter.replace(part, audio);
+                return audio.toFile();
+            } catch (IOException failure) {
+                check.run();
+                if (attempt >= 3) throw new IOException("Audio download failed");
+            }
+        }
+    }
+
+    private List<AsmrSegmenter.SpeechSegment> segment(Job job, Runnable check) throws Exception {
+        var pcm = job.decoded;
+        int frames = Math.toIntExact((pcm.totalSamples() - 1) / StereoPcenExtractor.HOP_LENGTH + 1);
+        var extractor = new StereoPcenExtractor();
+        Path values = job.directory.resolve("vad.bin");
+        try (var reader = new StereoAudioDecoder.Reader(pcm.pcmFile(), pcm.totalSamples());
+             var vad = V3CrnnVad.fromAssets(getAssets());
+             var file = FileChannel.open(values, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            final int frameBytes = 3 * Float.BYTES;
+            ByteBuffer mapped = file.map(FileChannel.MapMode.READ_WRITE, 0, (long) frames * frameBytes).order(ByteOrder.LITTLE_ENDIAN);
+            for (int from = 0; from < frames;) {
+                check.run();
+                int to = Math.min(from + CHUNK_FRAMES, frames);
+                var chunk = extractor.extractWindow(reader, from, to, pcm.isMono());
+                float[][] probabilities = vad.runChunk(chunk.tensorNCHW(), chunk.frames());
+                for (int i = 0; i < chunk.frames(); i++) {
+                    mapped.putFloat(probabilities[i][0]).putFloat(probabilities[i][1]).putFloat(chunk.leftRatio()[i]);
+                }
+                from = to;
+                asr.jobs.progress(job, check, .28 + .08 * from / frames);
+            }
+            return AsmrSegmenter.segment(frames, new AsmrSegmenter.Frames() {
+                @Override public float speech(int i) {
+                    if ((i & 1023) == 0) check.run();
+                    return mapped.getFloat(i * frameBytes);
+                }
+                @Override public float nonverbal(int i) { return mapped.getFloat(i * frameBytes + Float.BYTES); }
+                @Override public float ratio(int i) { return mapped.getFloat(i * frameBytes + 2 * Float.BYTES); }
+            });
+        } finally {
+            Files.deleteIfExists(values);
+        }
+    }
+
+    private void transcribe(Job job, AsmrSegmenter.SpeechSegment clip, byte[] pcm, Runnable check) throws Exception {
+        if (pcm.length == 0) {
+            asr.jobs.accept(job, check, clip, null, 0);
+            return;
+        }
+        double duration = pcm.length / (2.0 * StereoAudioDecoder.RATE);
+        RtfWatchdog watchdog = null;
+        AsrSettingsStore.Settings previous = null;
+        while (true) {
+            check.run();
+            var configuration = asr.settings.get();
+            LlamaAsrEngine.Recognition result;
+            try {
+                result = asr.engine.transcribe(pcm, configuration, check, job.call, backend -> asr.jobs.backend(job, check, backend));
+            } catch (IOException failure) {
+                check.run();
+                if (job.reloadedClip || !asr.engine.needsTransportRecovery(failure)) throw failure;
+                asr.jobs.stage(job, check, "recovering", job.progress);
+                job.reloadedClip = true;
+                asr.engine.unloadRuntime();
+                if (watchdog != null) watchdog.resetStrikes();
+                continue;
+            }
+            RtfWatchdog current = job.watchdogs.computeIfAbsent(job.backend, RtfWatchdog::new);
+            if (current != watchdog || previous == null || configuration.rtfWatchdogEnabled() != previous.rtfWatchdogEnabled()
+                    || !java.util.Objects.equals(configuration.rtfManualLimit(), previous.rtfManualLimit())) current.resetStrikes();
+            watchdog = current;
+            previous = configuration;
+            var decision = watchdog.observe(configuration.rtfWatchdogEnabled(), configuration.rtfManualLimit(),
+                    duration, result.seconds(), result.clean());
+            if (decision == RtfWatchdog.Decision.ACCEPT) {
+                asr.jobs.accept(job, check, clip, result, result.seconds() / duration);
+                return;
+            }
+            asr.jobs.stage(job, check, "recovering", job.progress);
+            asr.log.add("WARN", "RTF watchdog", decision == RtfWatchdog.Decision.RELOAD ? "Three overruns, reloading runtime"
+                    : "Overrun, withholding result and retrying the clip");
+            if (decision == RtfWatchdog.Decision.RELOAD) {
+                if (job.reloadedClip) throw new IOException("ASR clip exceeded the RTF limit after reloading");
+                job.reloadedClip = true;
+                asr.engine.unloadRuntime();
+            }
+        }
+    }
+
+    private static double clamp(double value) { return Math.max(0, Math.min(1, value)); }
+
+    private static void cleanupTemp(Path directory) {
+        if (!Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
+        for (String name : TEMP_FILES) {
+            try { Files.deleteIfExists(directory.resolve(name)); } catch (IOException ignored) {}
+        }
+        try { Files.deleteIfExists(directory); } catch (IOException ignored) {}
+    }
+
+    private static void gap(int millis, Runnable check) throws InterruptedException {
+        for (int left = millis; left > 0; left -= 50) {
+            check.run();
+            Thread.sleep(Math.min(50, left));
+        }
+    }
+}

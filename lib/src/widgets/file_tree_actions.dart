@@ -11,6 +11,7 @@ class FileTreeActions extends StatelessWidget {
     super.key,
     required this.entry,
     this.onPlayAudio,
+    this.onTranscribeAudio,
     this.onPlayVideo,
     this.onLoadSubtitle,
     this.onPreviewImage,
@@ -24,6 +25,7 @@ class FileTreeActions extends StatelessWidget {
 
   final FileTreeEntry entry;
   final FileTreeActionHandler? onPlayAudio;
+  final FileTreeActionHandler? onTranscribeAudio;
   final FileTreeActionHandler? onPlayVideo;
   final FileTreeActionHandler? onLoadSubtitle;
   final FileTreeActionHandler? onPreviewImage;
@@ -82,11 +84,33 @@ class FileTreeActions extends StatelessWidget {
 
   Widget? _buildPlaybackAction(dynamic item) {
     if (FileIconUtils.isAudioFile(item) && onPlayAudio != null) {
-      return IconButton(
-        onPressed: () => onPlayAudio?.call(item, entry.parentPath),
-        icon: const Icon(Icons.play_arrow),
-        color: Colors.green,
-        iconSize: 20,
+      if (onTranscribeAudio == null) {
+        return IconButton(
+          onPressed: () => onPlayAudio?.call(item, entry.parentPath),
+          icon: const Icon(Icons.play_arrow),
+          color: Colors.green,
+          iconSize: 20,
+        );
+      }
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            onPressed: () => onTranscribeAudio?.call(item, entry.parentPath),
+            icon: const Icon(Icons.graphic_eq),
+            color: const Color(0xFF4F8EF7),
+            tooltip: '本地听写',
+            iconSize: 19,
+            visualDensity: VisualDensity.compact,
+          ),
+          IconButton(
+            onPressed: () => onPlayAudio?.call(item, entry.parentPath),
+            icon: const Icon(Icons.play_arrow),
+            color: Colors.green,
+            iconSize: 20,
+            visualDensity: VisualDensity.compact,
+          ),
+        ],
       );
     }
 

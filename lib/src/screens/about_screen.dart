@@ -19,7 +19,7 @@ class AboutScreen extends ConsumerStatefulWidget {
 
 class _AboutScreenState extends ConsumerState<AboutScreen> {
   static final Uri _repoUri =
-      Uri.parse('https://github.com/Meteor-Sage/Kikoeru-Flutter');
+      Uri.parse('https://github.com/lycs-selling-doors/KikoNext');
   late final Future<_AboutData> _aboutFuture;
 
   @override

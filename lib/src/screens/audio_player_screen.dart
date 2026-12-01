@@ -4,24 +4,35 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../l10n/app_localizations.dart';
+import '../models/audio_gain_settings.dart';
+import '../models/audio_track.dart';
+import '../models/local_asr_models.dart';
 import '../models/work.dart';
 import '../providers/audio_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/floating_lyric_provider.dart';
+import '../providers/local_asr_provider.dart';
 import '../providers/lyric_provider.dart';
-import '../utils/local_file_url.dart';
+import '../providers/settings_provider.dart';
+import '../utils/kiko_next_palette.dart';
+import '../utils/snackbar_util.dart';
+import '../utils/string_utils.dart';
 import '../utils/system_ui_style.dart';
-import '../widgets/player/player_cover_widget.dart';
-import '../widgets/player/player_controls_widget.dart';
-import '../widgets/player/lyric_display_widget.dart';
-import '../widgets/player/playlist_dialog.dart';
-import '../widgets/work_bookmark_manager.dart';
+import '../utils/local_file_url.dart';
 import '../widgets/confirmation_dialog.dart';
+import '../widgets/player/lyric_display_widget.dart';
+import '../widgets/player/player_cover_widget.dart';
+import '../widgets/player/playlist_dialog.dart';
+import '../widgets/player/sleep_timer_dialog.dart';
+import '../widgets/subtitle_adjustment_dialog.dart';
+import 'local_asr_screen.dart';
 import 'work_detail_screen.dart';
-import '../../l10n/app_localizations.dart';
 
-/// 音频播放器主屏幕
+/// KikoNext Flat Audio Player Screen (Screenshot 2)
 class AudioPlayerScreen extends ConsumerStatefulWidget {
   const AudioPlayerScreen({super.key});
 
@@ -34,40 +45,26 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
 
   bool _isSeekingManually = false;
   double _seekValue = 0.0;
-  bool _showLyricHint = false;
-  String? _currentProgress;
-  int? _currentRating;
   int? _currentWorkId;
   Duration? _seekingPosition;
   bool _showLyricView = false;
 
-  // 全屏锁定状态
   bool _isLyricLocked = false;
   bool _showUnlockButton = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _checkAndShowLyricHint();
-  }
-
-  /// 进入全屏锁定模式
   void _enterLyricFullscreen() {
     setState(() {
       _isLyricLocked = true;
       _showUnlockButton = false;
     });
-    // 隐藏状态栏和导航栏
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
-  /// 退出全屏锁定模式
   void _exitLyricFullscreen() {
     setState(() {
       _isLyricLocked = false;
       _showUnlockButton = false;
     });
-    // 恢复系统UI，并在 Android 上重新启用 edge-to-edge。
     unawaited(
       restoreSystemUiAfterImmersiveMode(useEdgeToEdge: Platform.isAndroid),
     );
@@ -83,12 +80,10 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     super.dispose();
   }
 
-  /// 处理锁定状态下的点击
   void _handleLockedTap() {
     setState(() {
       _showUnlockButton = !_showUnlockButton;
     });
-    // 如果显示解锁按钮，3秒后自动隐藏
     if (_showUnlockButton) {
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted && _showUnlockButton) {
@@ -100,56 +95,15 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     }
   }
 
-  Future<void> _checkAndShowLyricHint() async {
-    final prefs = await SharedPreferences.getInstance();
-    final hasShown = prefs.getBool('lyric_hint_has_shown') ?? false;
-
-    if (!hasShown) {
-      setState(() {
-        _showLyricHint = true;
-      });
-
-      await prefs.setBool('lyric_hint_has_shown', true);
-
-      Future.delayed(const Duration(seconds: 8), () {
-        if (mounted) {
-          setState(() {
-            _showLyricHint = false;
-          });
-        }
-      });
-    }
-  }
-
-  Future<void> _loadCurrentProgress(int workId) async {
-    try {
-      final apiService = ref.read(kikoeruApiServiceProvider);
-      final workData = await apiService.getWork(workId);
-      final work = Work.fromJson(workData);
-
-      if (mounted && _currentWorkId == workId) {
-        setState(() {
-          _currentProgress = work.progress;
-          _currentRating = work.userRating;
-        });
-      }
-    } catch (e) {
-      debugPrint('Failed to load progress for work $workId: $e');
-    }
-  }
-
   String? _buildWorkCoverUrl(int? workId, String? artworkUrl) {
-    // 优先使用 track.artworkUrl（可能是本地文件 file://）
     if (LocalFileUrl.isLocalFileUrl(artworkUrl)) {
       return artworkUrl;
     }
-
     if (workId == null) return null;
 
     final authState = ref.read(authProvider);
     final host = authState.host ?? '';
     final token = authState.token ?? '';
-
     if (host.isEmpty) return null;
 
     var normalizedHost = host;
@@ -157,7 +111,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         !normalizedHost.startsWith('https://')) {
       normalizedHost = 'https://$normalizedHost';
     }
-
     return token.isNotEmpty
         ? '$normalizedHost/api/cover/$workId?token=$token'
         : '$normalizedHost/api/cover/$workId';
@@ -179,15 +132,10 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     final newPosition = Duration(
       milliseconds: (value * dur.inMilliseconds).round(),
     );
-
     setState(() {
       _seekingPosition = newPosition;
     });
-
-    ref
-        .read(audioPlayerControllerProvider.notifier)
-        .seekAndPersist(newPosition);
-
+    ref.read(audioPlayerControllerProvider.notifier).seekAndPersist(newPosition);
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) {
         setState(() {
@@ -222,6 +170,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.kikoPalette;
     final currentTrack = ref.watch(currentTrackProvider);
     final isPlaying = ref.watch(isPlayingProvider);
     final position = ref.watch(positionProvider);
@@ -232,89 +181,107 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     final isLandscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
 
-    // 启用自动字幕加载器
     ref.watch(lyricAutoLoaderProvider);
 
-    // 根据主题亮度设置状态栏图标颜色
     final brightness = Theme.of(context).brightness;
     final systemOverlayStyle = transparentSystemBarsForBrightness(brightness);
 
-    // 全屏锁定模式：隐藏所有UI，只显示歌词
     if (_isLyricLocked) {
       return Scaffold(
-        body: _buildPortraitLyricView(),
+        backgroundColor: p.bg,
+        body: _buildPortraitLyricView(p),
       );
     }
 
     return Scaffold(
-      appBar: _buildAppBar(context, systemOverlayStyle, currentTrack),
-      body: isLandscape
-          ? _buildLandscapeLayout(
-              context,
-              currentTrack,
-              isPlaying,
-              position,
-              duration,
-              audioState,
-              isTrackLoading,
-            )
-          : _buildPortraitLayout(
-              context,
-              currentTrack,
-              isPlaying,
-              position,
-              duration,
-              audioState,
-              isTrackLoading,
-            ),
+      backgroundColor: p.bg,
+      appBar: _buildAppBar(context, p, systemOverlayStyle),
+      body: SafeArea(
+        top: false,
+        child: isLandscape
+            ? _buildLandscapeLayout(
+                context,
+                p,
+                currentTrack,
+                isPlaying,
+                position,
+                duration,
+                audioState,
+                isTrackLoading,
+              )
+            : _buildPortraitLayout(
+                context,
+                p,
+                currentTrack,
+                isPlaying,
+                position,
+                duration,
+                audioState,
+                isTrackLoading,
+              ),
+      ),
     );
   }
 
   PreferredSizeWidget _buildAppBar(
     BuildContext context,
+    KikoNextPalette p,
     SystemUiOverlayStyle systemOverlayStyle,
-    AsyncValue currentTrack,
   ) {
     return AppBar(
-      backgroundColor: Colors.transparent,
+      backgroundColor: p.bg,
       elevation: 0,
       scrolledUnderElevation: 0,
       systemOverlayStyle: systemOverlayStyle,
-      leading: Padding(
-        padding: const EdgeInsets.only(left: 8.0),
-        child: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
+      centerTitle: true,
+      leading: IconButton(
+        icon: Icon(Icons.keyboard_arrow_down, color: p.text, size: 28),
+        onPressed: () => Navigator.of(context).pop(),
+      ),
+      title: Text(
+        '正在播放',
+        style: TextStyle(
+          color: p.text,
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
         ),
       ),
       actions: [
         Consumer(
-          builder: (context, ref, child) {
+          builder: (context, ref, _) {
             final lyricState = ref.watch(lyricControllerProvider);
-            if (lyricState.lyrics.isEmpty || lyricState.isLoading) {
-              return const SizedBox.shrink();
-            }
-
+            final hasLyrics =
+                lyricState.lyrics.isNotEmpty && !lyricState.isLoading;
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  icon: const Icon(Icons.fullscreen),
-                  onPressed: _enterLyricFullscreen,
-                  tooltip: S.of(context).fullscreenLyrics,
-                ),
-                _buildLyricTranslateAppBarButton(context),
+                if (hasLyrics) ...[
+                  IconButton(
+                    icon: Icon(
+                      _showLyricView ? Icons.album_outlined : Icons.lyrics_outlined,
+                      color: _showLyricView ? p.accent : p.muted,
+                      size: 20,
+                    ),
+                    onPressed: () =>
+                        setState(() => _showLyricView = !_showLyricView),
+                    tooltip: _showLyricView ? '返回封面' : '查看字幕',
+                  ),
+                  if (_showLyricView)
+                    IconButton(
+                      icon: Icon(Icons.fullscreen, color: p.muted, size: 20),
+                      onPressed: _enterLyricFullscreen,
+                      tooltip: S.of(context).fullscreenLyrics,
+                    ),
+                  _buildLyricTranslateAppBarButton(context, p),
+                ],
               ],
             );
           },
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: 8.0),
-          child: IconButton(
-            icon: const Icon(Icons.queue_music),
-            onPressed: () => PlaylistDialog.show(context),
-            tooltip: S.of(context).playlistTitle,
-          ),
+        IconButton(
+          icon: Icon(Icons.queue_music, color: p.muted, size: 21),
+          onPressed: () => PlaylistDialog.show(context),
+          tooltip: S.of(context).playlistTitle,
         ),
       ],
       automaticallyImplyLeading: false,
@@ -323,7 +290,168 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
 
   Widget _buildPortraitLayout(
     BuildContext context,
-    AsyncValue currentTrack,
+    KikoNextPalette p,
+    AsyncValue<AudioTrack?> currentTrack,
+    bool isPlaying,
+    AsyncValue<Duration> position,
+    AsyncValue<Duration?> duration,
+    AudioPlayerState audioState,
+    bool isTrackLoading,
+  ) {
+    return Stack(
+      children: [
+        currentTrack.when(
+          data: (track) {
+            if (track == null) {
+              return Center(
+                child: Text(
+                  S.of(context).noAudioPlaying,
+                  style: TextStyle(color: p.muted),
+                ),
+              );
+            }
+
+            if (track.workId != null && _currentWorkId != track.workId) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  setState(() {
+                    _currentWorkId = track.workId;
+                  });
+                }
+              });
+            }
+
+            final workCoverUrl =
+                _buildWorkCoverUrl(track.workId, track.artworkUrl);
+            final asrState = ref.watch(localAsrProvider);
+            final trackJob = asrState.jobForTrack(track.id);
+
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Column(
+                children: [
+                  if (_showLyricView)
+                    Expanded(child: _buildPortraitLyricView(p))
+                  else ...[
+                    Expanded(
+                      child: Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Consumer(
+                                builder: (context, ref, _) {
+                                  final lyricState =
+                                      ref.watch(lyricControllerProvider);
+                                  final hasLyrics =
+                                      lyricState.lyrics.isNotEmpty;
+                                  return PlayerCoverWidget(
+                                    track: track,
+                                    workCoverUrl: workCoverUrl,
+                                    onSeekBackward: () => ref
+                                        .read(audioPlayerControllerProvider
+                                            .notifier)
+                                        .seekBackward(
+                                            const Duration(seconds: 10)),
+                                    onSeekForward: () => ref
+                                        .read(audioPlayerControllerProvider
+                                            .notifier)
+                                        .seekForward(
+                                            const Duration(seconds: 10)),
+                                    onTap: hasLyrics
+                                        ? () => setState(
+                                            () => _showLyricView = true)
+                                        : null,
+                                  );
+                                },
+                              ),
+                            ),
+                            if (trackJob != null) ...[
+                              const SizedBox(height: 10),
+                              _buildInlineAsrPill(p, trackJob),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    GestureDetector(
+                      onTap: () {
+                        if (ref
+                            .read(lyricControllerProvider)
+                            .lyrics
+                            .isNotEmpty) {
+                          setState(() => _showLyricView = true);
+                        }
+                      },
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            track.title,
+                            style: TextStyle(
+                              color: p.text,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          if (track.album != null || track.artist != null)
+                            Text(
+                              [
+                                if (track.album != null &&
+                                    track.album!.isNotEmpty)
+                                  track.album!,
+                                if (track.artist != null &&
+                                    track.artist!.isNotEmpty)
+                                  track.artist!,
+                              ].join(' · '),
+                              style: TextStyle(
+                                color: p.muted,
+                                fontSize: 12.5,
+                              ),
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          const SizedBox(height: 4),
+                          const LyricDisplay(albumName: null),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  _buildFlatControls(
+                    context,
+                    p,
+                    track: track,
+                    audioState: audioState,
+                    isPlaying: isPlaying,
+                    position: position,
+                    duration: duration,
+                  ),
+                ],
+              ),
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Center(
+            child: Text(S.of(context).errorWithMessage(error.toString())),
+          ),
+        ),
+        if (isTrackLoading) _buildTrackLoadingOverlay(context, p),
+      ],
+    );
+  }
+
+  Widget _buildLandscapeLayout(
+    BuildContext context,
+    KikoNextPalette p,
+    AsyncValue<AudioTrack?> currentTrack,
     bool isPlaying,
     AsyncValue<Duration> position,
     AsyncValue<Duration?> duration,
@@ -337,408 +465,625 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
             if (track == null) {
               return Center(child: Text(S.of(context).noAudioPlaying));
             }
-
-            // 加载进度信息
-            if (track.workId != null && _currentWorkId != track.workId) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) {
-                  setState(() {
-                    _currentWorkId = track.workId;
-                    _currentProgress = null;
-                  });
-                  _loadCurrentProgress(track.workId!);
-                }
-              });
-            }
-
             final workCoverUrl =
                 _buildWorkCoverUrl(track.workId, track.artworkUrl);
-
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: Column(
-                children: [
-                  if (_showLyricView)
-                    Expanded(
-                      child: _buildPortraitLyricView(),
-                    )
-                  else ...[
-                    Flexible(
-                      child: Consumer(
-                        builder: (context, ref, child) {
-                          final lyricState = ref.watch(lyricControllerProvider);
-                          final hasLyrics = lyricState.lyrics.isNotEmpty;
-
-                          return PlayerCoverWidget(
-                            track: track,
-                            workCoverUrl: workCoverUrl,
-                            onTap: hasLyrics
-                                ? () {
-                                    setState(() {
-                                      _showLyricView = true;
-                                    });
-                                  }
-                                : null,
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Consumer(
-                      builder: (context, ref, child) {
-                        final lyricState = ref.watch(lyricControllerProvider);
-                        final hasLyrics = lyricState.lyrics.isNotEmpty;
-
-                        return GestureDetector(
-                          onTap: hasLyrics
-                              ? () {
-                                  setState(() {
-                                    _showLyricView = true;
-                                  });
-                                }
-                              : null,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  track.title,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall
-                                      ?.copyWith(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                  textAlign: TextAlign.center,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                if (track.artist != null)
-                                  Text(
-                                    track.artist!,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyLarge
-                                        ?.copyWith(
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                    textAlign: TextAlign.center,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                LyricDisplay(albumName: track.album),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 4),
-                  ],
-                  PlayerControlsWidget(
-                    isLandscape: false,
-                    audioState: audioState,
-                    isPlaying: isPlaying,
-                    position: position,
-                    duration: duration,
-                    isSeekingManually: _isSeekingManually,
-                    seekValue: _seekValue,
-                    onSeekChanged: _handleSeekChanged,
-                    onSeekEnd: _handleSeekEnd,
-                    seekingPosition: _seekingPosition,
-                    workId: track.workId,
-                    currentProgress: _currentProgress,
-                    onMarkPressed: track.workId != null
-                        ? () =>
-                            _showMarkDialog(context, track.workId!, track.title)
-                        : null,
-                    onDetailPressed: track.workId != null
-                        ? () => _navigateToWorkDetail(context, track.workId!)
-                        : null,
-                  ),
-                ],
-              ),
-            );
-          },
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stack) => Center(
-              child: Text(S.of(context).errorWithMessage(error.toString()))),
-        ),
-        if (_showLyricHint) _buildLyricHintBanner(),
-        if (isTrackLoading) _buildTrackLoadingOverlay(context),
-      ],
-    );
-  }
-
-  Widget _buildLandscapeLayout(
-    BuildContext context,
-    AsyncValue currentTrack,
-    bool isPlaying,
-    AsyncValue<Duration> position,
-    AsyncValue<Duration?> duration,
-    AudioPlayerState audioState,
-    bool isTrackLoading,
-  ) {
-    final content = currentTrack.when(
-      data: (track) {
-        if (track == null) {
-          return Center(child: Text(S.of(context).noAudioPlaying));
-        }
-
-        // 加载进度信息
-        if (track.workId != null && _currentWorkId != track.workId) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              setState(() {
-                _currentWorkId = track.workId;
-                _currentProgress = null;
-              });
-              _loadCurrentProgress(track.workId!);
-            }
-          });
-        }
-
-        final workCoverUrl = _buildWorkCoverUrl(track.workId, track.artworkUrl);
-
-        return Row(
-          children: [
-            // 左侧：封面和控制
-            Expanded(
-              flex: 2,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  // 计算所有固定元素的高度
-                  const double padding = 32.0; // 上下padding 16 * 2
-                  const double titleHeight = 60.0; // 标题预估高度（2行）
-                  const double artistHeight = 20.0; // 艺术家名称高度
-                  const double controlsHeight = 200.0; // 控制组件预估高度
-
-                  // 计算封面之间和控制组件之间需要的间距
-                  const double minSpacing1 = 12.0; // 封面到标题最小间距
-                  const double minSpacing2 = 6.0; // 标题到艺术家最小间距
-                  const double minSpacing3 = 12.0; // 艺术家到控制器最小间距
-                  const double minTotalSpacing =
-                      minSpacing1 + minSpacing2 + minSpacing3;
-
-                  // 固定元素总高度
-                  final fixedHeight = padding +
-                      titleHeight +
-                      (track.artist != null ? artistHeight : 0.0) +
-                      controlsHeight +
-                      minTotalSpacing;
-
-                  // 可用于封面的高度
-                  final availableForCover = constraints.maxHeight - fixedHeight;
-
-                  // 封面最大高度限制
-                  final maxCoverHeight = constraints.maxHeight * 0.6;
-                  final coverHeight =
-                      availableForCover.clamp(120.0, maxCoverHeight);
-
-                  // 计算剩余可分配的空间
-                  final usedHeight = padding +
-                      coverHeight +
-                      titleHeight +
-                      (track.artist != null ? artistHeight : 0.0) +
-                      controlsHeight +
-                      minTotalSpacing;
-                  final extraSpace = (constraints.maxHeight - usedHeight)
-                      .clamp(0.0, double.infinity);
-
-                  // 将额外空间分配到间距上
-                  final spacing1 = minSpacing1 + (extraSpace * 0.4);
-                  final spacing2 = minSpacing2 + (extraSpace * 0.1);
-                  final spacing3 = minSpacing3 + (extraSpace * 0.5);
-
-                  // 判断是否需要滚动
-                  final needsScroll = usedHeight > constraints.maxHeight;
-
-                  final content = Padding(
+            return Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.all(16),
                     child: Column(
-                      mainAxisAlignment: needsScroll
-                          ? MainAxisAlignment.start
-                          : MainAxisAlignment.center,
                       children: [
-                        // 封面
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: coverHeight,
-                            maxWidth: constraints.maxWidth - 32,
-                          ),
-                          child: PlayerCoverWidget(
-                            track: track,
-                            workCoverUrl: workCoverUrl,
-                            isLandscape: true,
-                          ),
+                        PlayerCoverWidget(
+                          track: track,
+                          workCoverUrl: workCoverUrl,
+                          isLandscape: true,
+                          onSeekBackward: () => ref
+                              .read(audioPlayerControllerProvider.notifier)
+                              .seekBackward(const Duration(seconds: 10)),
+                          onSeekForward: () => ref
+                              .read(audioPlayerControllerProvider.notifier)
+                              .seekForward(const Duration(seconds: 10)),
                         ),
-                        SizedBox(height: spacing1),
-                        // 标题
+                        const SizedBox(height: 12),
                         Text(
                           track.title,
-                          style:
-                              Theme.of(context).textTheme.titleLarge?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                          style: TextStyle(
+                            color: p.text,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
                           textAlign: TextAlign.center,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        if (track.artist != null) ...[
-                          SizedBox(height: spacing2),
-                          Text(
-                            track.artist!,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                        SizedBox(height: spacing3),
-                        // 控制组件
-                        PlayerControlsWidget(
-                          isLandscape: true,
+                        const SizedBox(height: 12),
+                        _buildFlatControls(
+                          context,
+                          p,
+                          track: track,
                           audioState: audioState,
                           isPlaying: isPlaying,
                           position: position,
                           duration: duration,
-                          isSeekingManually: _isSeekingManually,
-                          seekValue: _seekValue,
-                          onSeekChanged: _handleSeekChanged,
-                          onSeekEnd: _handleSeekEnd,
-                          seekingPosition: _seekingPosition,
-                          workId: track.workId,
-                          currentProgress: _currentProgress,
-                          onMarkPressed: track.workId != null
-                              ? () => _showMarkDialog(
-                                  context, track.workId!, track.title)
-                              : null,
-                          onDetailPressed: track.workId != null
-                              ? () =>
-                                  _navigateToWorkDetail(context, track.workId!)
-                              : null,
                         ),
                       ],
                     ),
-                  );
-
-                  // 根据是否需要滚动返回不同的widget
-                  return needsScroll
-                      ? SingleChildScrollView(child: content)
-                      : content;
-                },
-              ),
-            ),
-            const VerticalDivider(width: 1, thickness: 1),
-            // 右侧：字幕
-            Expanded(
-              flex: 3,
-              child: Consumer(
-                builder: (context, ref, child) {
-                  final lyricState = ref.watch(lyricControllerProvider);
-                  final hasLyrics = lyricState.lyrics.isNotEmpty;
-
-                  if (!hasLyrics) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.lyrics_outlined,
-                            size: 64,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant
-                                .withValues(alpha: 0.5),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
+                  ),
+                ),
+                VerticalDivider(width: 1, thickness: 1, color: p.border),
+                Expanded(
+                  flex: 3,
+                  child: Consumer(
+                    builder: (context, ref, _) {
+                      final lyricState = ref.watch(lyricControllerProvider);
+                      if (lyricState.lyrics.isEmpty) {
+                        return Center(
+                          child: Text(
                             S.of(context).noSubtitlesAvailable,
-                            style:
-                                Theme.of(context).textTheme.bodyLarge?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
+                            style: TextStyle(color: p.muted),
                           ),
-                        ],
-                      ),
-                    );
-                  }
-
-                  return Stack(
-                    children: [
-                      FullLyricDisplay(
+                        );
+                      }
+                      return FullLyricDisplay(
                         seekingPosition: _seekingPosition,
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        );
-      },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, stack) => Center(
-          child: Text(S.of(context).errorWithMessage(error.toString()))),
-    );
-    return _buildTrackLoadingState(
-      context: context,
-      isLoading: isTrackLoading,
-      child: content,
-    );
-  }
-
-  Widget _buildTrackLoadingState({
-    required BuildContext context,
-    required Widget child,
-    required bool isLoading,
-  }) {
-    if (!isLoading) return child;
-    return Stack(
-      children: [
-        child,
-        _buildTrackLoadingOverlay(context),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Center(
+            child: Text(S.of(context).errorWithMessage(error.toString())),
+          ),
+        ),
+        if (isTrackLoading) _buildTrackLoadingOverlay(context, p),
       ],
     );
   }
 
-  Widget _buildTrackLoadingOverlay(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+  Widget _buildFlatControls(
+    BuildContext context,
+    KikoNextPalette p, {
+    required AudioTrack track,
+    required AudioPlayerState audioState,
+    required bool isPlaying,
+    required AsyncValue<Duration> position,
+    required AsyncValue<Duration?> duration,
+  }) {
+    final pos = position.value ?? Duration.zero;
+    final dur = duration.value ?? Duration.zero;
+    final sliderValue = (_isSeekingManually
+            ? _seekValue
+            : (dur.inMilliseconds > 0
+                ? pos.inMilliseconds / dur.inMilliseconds
+                : 0.0))
+        .clamp(0.0, 1.0);
+    final displayPos = _isSeekingManually
+        ? Duration(milliseconds: (_seekValue * dur.inMilliseconds).round())
+        : pos;
+    final gain = ref.watch(audioGainSettingsProvider);
+    final gainBoostOn = gain.decibels > 0.5;
+    final timerState = ref.watch(sleepTimerProvider);
+    final asrState = ref.watch(localAsrProvider);
+    final trackJob = asrState.jobForTrack(track.id);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 4,
+            activeTrackColor: p.accent,
+            inactiveTrackColor: p.track,
+            thumbColor: p.accent,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+          ),
+          child: Slider(
+            value: sliderValue,
+            onChanged: _handleSeekChanged,
+            onChangeEnd: _handleSeekEnd,
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                formatDuration(displayPos, padHours: false),
+                style: TextStyle(
+                  color: p.dim,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                formatDuration(dur, padHours: false),
+                style: TextStyle(
+                  color: p.dim,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // Main transport row (Screenshot 2)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            IconButton(
+              onPressed: () {
+                final nextMode = switch (audioState.repeatMode) {
+                  LoopMode.off => LoopMode.one,
+                  LoopMode.one => LoopMode.all,
+                  LoopMode.all => LoopMode.off,
+                };
+                ref
+                    .read(audioPlayerControllerProvider.notifier)
+                    .setRepeatMode(nextMode);
+              },
+              icon: Icon(
+                switch (audioState.repeatMode) {
+                  LoopMode.off => Icons.playlist_play,
+                  LoopMode.one => Icons.repeat_one,
+                  LoopMode.all => Icons.repeat_on,
+                },
+                color: audioState.repeatMode == LoopMode.off
+                    ? p.muted
+                    : p.accent,
+                size: 24,
+              ),
+            ),
+            IconButton(
+              onPressed: () => ref
+                  .read(audioPlayerControllerProvider.notifier)
+                  .skipToPrevious(),
+              icon: Icon(Icons.skip_previous, color: p.text, size: 30),
+            ),
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: p.accent,
+              ),
+              child: IconButton(
+                onPressed: () {
+                  if (isPlaying) {
+                    ref.read(audioPlayerControllerProvider.notifier).pause();
+                  } else {
+                    ref.read(audioPlayerControllerProvider.notifier).play();
+                  }
+                },
+                icon: Icon(
+                  isPlaying ? Icons.pause : Icons.play_arrow,
+                  color: Colors.white,
+                  size: 32,
+                ),
+              ),
+            ),
+            IconButton(
+              onPressed: () =>
+                  ref.read(audioPlayerControllerProvider.notifier).skipToNext(),
+              icon: Icon(Icons.skip_next, color: p.text, size: 30),
+            ),
+            IconButton(
+              onPressed: () => _showSpeedDialog(context, p, audioState.speed),
+              icon: Text(
+                '${audioState.speed.toStringAsFixed(1)}x',
+                style: TextStyle(
+                  color: audioState.speed != 1.0 ? p.accent : p.muted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+
+        // Volume row + 响度提升 card (Screenshot 2)
+        Row(
+          children: [
+            Icon(Icons.volume_up_outlined, color: p.muted, size: 19),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3.5,
+                  activeTrackColor: p.accent,
+                  inactiveTrackColor: p.track,
+                  thumbColor: p.accent,
+                  thumbShape:
+                      const RoundSliderThumbShape(enabledThumbRadius: 6),
+                  overlayShape:
+                      const RoundSliderOverlayShape(overlayRadius: 12),
+                ),
+                child: Slider(
+                  value: audioState.volume.clamp(0.0, 1.0),
+                  onChanged: (value) => ref
+                      .read(audioPlayerControllerProvider.notifier)
+                      .setVolume(value),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 34,
+              child: Text(
+                '${(audioState.volume * 100).round()}',
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  color: p.muted,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: () {
+                final nextDb = gainBoostOn ? 0.0 : 6.0;
+                ref.read(audioGainSettingsProvider.notifier).setDecibels(nextDb);
+                SnackBarUtil.showInfo(
+                  context,
+                  gainBoostOn ? '已关闭响度提升 (0 dB)' : '已开启响度提升 (+6.0 dB)',
+                );
+              },
+              onLongPress: () => _showGainDialog(context, p, gain.decibels),
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: gainBoostOn
+                      ? p.accent.withValues(alpha: 0.16)
+                      : p.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: gainBoostOn ? p.accent : p.border,
+                    width: 1,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.volume_up,
+                      size: 16,
+                      color: gainBoostOn ? p.accent : p.muted,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      gainBoostOn
+                          ? '+${gain.decibels.toStringAsFixed(0)}dB'
+                          : '响度提升',
+                      style: TextStyle(
+                        color: gainBoostOn ? p.accent : p.muted,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        // Bottom 4-item flat utility bar (Screenshot 2 + 本地听写)
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _bottomAction(
+              p,
+              icon: Icons.article_outlined,
+              label: '作品详情',
+              onTap: track.workId != null
+                  ? () => _navigateToWorkDetail(context, track.workId!)
+                  : null,
+            ),
+            _bottomAction(
+              p,
+              icon: Icons.graphic_eq,
+              label: trackJob != null && trackJob.isActive
+                  ? '${(trackJob.progress * 100).round()}%'
+                  : '本地听写',
+              active: trackJob != null && trackJob.isActive,
+              onTap: () => _handleLocalAsrAction(context, track, trackJob),
+            ),
+            _bottomAction(
+              p,
+              icon: Icons.tune,
+              label: '字幕工具',
+              onTap: () => _showSubtitleToolsSheet(context, p),
+            ),
+            _bottomAction(
+              p,
+              icon: timerState.isActive ? Icons.timer : Icons.timer_outlined,
+              label: timerState.isActive ? timerState.formattedTime : '定时',
+              active: timerState.isActive,
+              onTap: () => SleepTimerDialog.show(context),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _bottomAction(
+    KikoNextPalette p, {
+    required IconData icon,
+    required String label,
+    VoidCallback? onTap,
+    bool active = false,
+  }) {
+    final fg = onTap == null
+        ? p.dim
+        : (active ? p.accent : p.muted);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 20, color: fg),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInlineAsrPill(KikoNextPalette p, LocalAsrJob job) {
+    final color = job.isCompleted
+        ? p.green
+        : (job.isFailed ? p.red : p.accent);
+    final label = job.isCompleted
+        ? '本地字幕已生成'
+        : (job.isFailed
+            ? '本地听写失败'
+            : '本地听写 ${(job.progress * 100).round()}%${job.latestRtf != null ? ' · RTF ${job.latestRtf!.toStringAsFixed(2)}' : ''}');
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const LocalAsrScreen()),
+      ),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.35), width: 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.graphic_eq, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleLocalAsrAction(
+    BuildContext context,
+    AudioTrack track,
+    LocalAsrJob? existingJob,
+  ) async {
+    final asrState = ref.read(localAsrProvider);
+    if (!asrState.runtimeInfo.supported ||
+        !asrState.modelStatus.installed ||
+        (existingJob != null && existingJob.isActive)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => LocalAsrScreen(
+            initialTab: asrState.modelStatus.installed ? 0 : 1,
+          ),
+        ),
+      );
+      return;
+    }
+    final trackTitle = track.title;
+    try {
+      await ref.read(localAsrProvider.notifier).enqueueTrack(track: track);
+      if (context.mounted) {
+        SnackBarUtil.showSuccess(context, '已开始本地听写: $trackTitle');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        SnackBarUtil.showError(context, '发起本地听写失败: $e');
+      }
+    }
+  }
+
+  void _showSubtitleToolsSheet(BuildContext context, KikoNextPalette p) {
+    final isFloating = ref.read(floatingLyricEnabledProvider);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.tune, color: p.accent),
+              title: Text(S.of(context).subtitleTimingAdjustment),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                showDialog(
+                  context: context,
+                  barrierColor: Colors.transparent,
+                  builder: (_) => const SubtitleAdjustmentDialog(),
+                );
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.picture_in_picture_alt,
+                color: isFloating ? p.accent : p.muted,
+              ),
+              title: Text(S.of(context).floatingSubtitle),
+              trailing: Switch(
+                value: isFloating,
+                onChanged: (_) {
+                  ref.read(floatingLyricEnabledProvider.notifier).toggle();
+                  Navigator.pop(sheetCtx);
+                },
+              ),
+              onTap: () {
+                ref.read(floatingLyricEnabledProvider.notifier).toggle();
+                Navigator.pop(sheetCtx);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.graphic_eq, color: p.accent),
+              title: const Text('打开本地听写控制台'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const LocalAsrScreen()),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSpeedDialog(
+    BuildContext context,
+    KikoNextPalette p,
+    double currentSpeed,
+  ) {
+    double localSpeed = currentSpeed;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: Text(S.of(context).playbackSpeed),
+        content: StatefulBuilder(
+          builder: (ctx, setLocal) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Slider(
+                value: localSpeed,
+                min: 0.5,
+                max: 2.5,
+                divisions: 8,
+                label: '${localSpeed.toStringAsFixed(2)}x',
+                onChanged: (v) {
+                  setLocal(() => localSpeed = v);
+                  ref.read(audioPlayerControllerProvider.notifier).setSpeed(v);
+                },
+              ),
+              Text('${localSpeed.toStringAsFixed(2)}x'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.of(context).confirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showGainDialog(
+    BuildContext context,
+    KikoNextPalette p,
+    double currentDb,
+  ) {
+    double localDb = currentDb;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        title: const Text('响度增益'),
+        content: StatefulBuilder(
+          builder: (ctx, setLocal) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Slider(
+                value: localDb,
+                min: AudioGainSettings.minDecibels,
+                max: AudioGainSettings.maxDecibels,
+                divisions: 48,
+                label: '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
+                onChanged: (v) {
+                  setLocal(() => localDb = v);
+                  ref.read(audioGainSettingsProvider.notifier).setDecibels(v);
+                },
+              ),
+              Text(
+                '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
+                style: TextStyle(color: p.muted),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ref
+                  .read(audioGainSettingsProvider.notifier)
+                  .setDecibels(AudioGainSettings.defaultDecibels);
+              Navigator.pop(ctx);
+            },
+            child: const Text('重置'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(S.of(context).confirm),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrackLoadingOverlay(BuildContext context, KikoNextPalette p) {
     return Positioned.fill(
       child: AbsorbPointer(
         child: ColoredBox(
-          color: colorScheme.surface.withValues(alpha: 0.18),
+          color: p.bg.withValues(alpha: 0.4),
           child: Center(
-            child: SizedBox(
-              width: 36,
-              height: 36,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                color: colorScheme.primary,
-              ),
-            ),
+            child: CircularProgressIndicator(color: p.accent),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildPortraitLyricView() {
-    final theme = Theme.of(context);
-
-    // 全屏锁定模式
+  Widget _buildPortraitLyricView(KikoNextPalette p) {
     if (_isLyricLocked) {
       return GestureDetector(
         onTap: _handleLockedTap,
@@ -750,61 +1095,16 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
               isPortrait: true,
               isLocked: true,
             ),
-            // 解锁按钮
             if (_showUnlockButton)
               Positioned(
                 top: MediaQuery.of(context).padding.top + 16,
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: AnimatedOpacity(
-                    opacity: _showUnlockButton ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surfaceContainerHighest
-                            .withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.1),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: _exitLyricFullscreen,
-                          borderRadius: BorderRadius.circular(24),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 12,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.lock_open,
-                                  size: 20,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  S.of(context).unlock,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: theme.colorScheme.primary,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: FilledButton.icon(
+                    onPressed: _exitLyricFullscreen,
+                    icon: const Icon(Icons.lock_open, size: 18),
+                    label: Text(S.of(context).unlock),
                   ),
                 ),
               ),
@@ -813,7 +1113,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       );
     }
 
-    // 正常模式
     return Stack(
       children: [
         FullLyricDisplay(
@@ -822,14 +1121,13 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
           onLongPress: _enterLyricFullscreen,
         ),
         Positioned(
-          right: 16,
-          bottom: 16,
-          child: FloatingActionButton(
-            onPressed: () {
-              setState(() {
-                _showLyricView = false;
-              });
-            },
+          right: 12,
+          bottom: 12,
+          child: FloatingActionButton.small(
+            elevation: 0,
+            backgroundColor: p.surface2,
+            foregroundColor: p.text,
+            onPressed: () => setState(() => _showLyricView = false),
             tooltip: S.of(context).backToCover,
             child: const Icon(Icons.album),
           ),
@@ -838,39 +1136,19 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     );
   }
 
-  Widget _buildLyricTranslateAppBarButton(BuildContext context) {
+  Widget _buildLyricTranslateAppBarButton(
+    BuildContext context,
+    KikoNextPalette p,
+  ) {
     return Consumer(
-      builder: (context, ref, child) {
+      builder: (context, ref, _) {
         final lyricState = ref.watch(lyricControllerProvider);
-
         if (lyricState.lyrics.isEmpty || lyricState.isLoading) {
           return const SizedBox.shrink();
         }
-
         final isTranslating = lyricState.isTranslating;
         final isTranslated = lyricState.isTranslated;
         final showTranslated = lyricState.showTranslated;
-        final total = lyricState.translationTotal;
-        final completed =
-            total > 0 ? lyricState.translatedCount.clamp(0, total).toInt() : 0;
-        final progressValue = total > 0 ? completed / total : null;
-        final progressLabel = total > 0 ? '$completed/$total' : null;
-
-        final String tooltip;
-        if (isTranslating) {
-          tooltip = total > 0
-              ? S.of(context).translatingProgress(
-                    completed,
-                    total,
-                  )
-              : S.of(context).translatingLyrics;
-        } else if (isTranslated && showTranslated) {
-          tooltip = S.of(context).showOriginalLyrics;
-        } else if (isTranslated && !showTranslated) {
-          tooltip = S.of(context).showTranslatedLyrics;
-        } else {
-          tooltip = S.of(context).translateLyrics;
-        }
 
         return IconButton(
           onPressed: isTranslating
@@ -879,210 +1157,73 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                   try {
                     final controller =
                         ref.read(lyricControllerProvider.notifier);
-
                     if (isTranslated) {
                       await controller.toggleTranslation();
                       return;
                     }
-
                     final confirmed =
                         await _confirmLyricTranslationIfNeeded(context);
                     if (!confirmed) return;
-
                     final savedPath =
                         await controller.translateAndSaveCurrentLyrics();
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            savedPath != null
-                                ? S.of(context).savedToSubtitleLibrary
-                                : S.of(context).translatedLyricsNotSaved,
-                          ),
-                          behavior: SnackBarBehavior.floating,
-                        ),
+                      SnackBarUtil.showInfo(
+                        context,
+                        savedPath != null
+                            ? S.of(context).savedToSubtitleLibrary
+                            : S.of(context).translatedLyricsNotSaved,
                       );
                     }
-                  } catch (e) {
+                  } catch (_) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(S.of(context).lyricTranslationFailed),
-                          behavior: SnackBarBehavior.floating,
-                        ),
+                      SnackBarUtil.showError(
+                        context,
+                        S.of(context).lyricTranslationFailed,
                       );
                     }
                   }
                 },
-          tooltip: tooltip,
           icon: isTranslating
               ? SizedBox(
-                  width: 32,
-                  height: 32,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          value: progressValue?.toDouble(),
-                        ),
-                      ),
-                      if (progressLabel != null)
-                        SizedBox(
-                          width: 24,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              progressLabel,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ),
-                        ),
-                    ],
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: p.accent,
                   ),
                 )
               : Icon(
                   Icons.translate,
-                  color: (isTranslated && showTranslated)
-                      ? Theme.of(context).colorScheme.primary
-                      : null,
+                  color: (isTranslated && showTranslated) ? p.accent : p.muted,
+                  size: 20,
                 ),
         );
       },
     );
   }
 
-  Widget _buildLyricHintBanner() {
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      child: Consumer(
-        builder: (context, ref, child) {
-          final lyricState = ref.watch(lyricControllerProvider);
-          if (lyricState.lyrics.isEmpty) {
-            return const SizedBox.shrink();
-          }
-
-          return Material(
-            color: Colors.transparent,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 8,
-              ),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primaryContainer,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.info_outline,
-                    size: 18,
-                    color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      S.of(context).lyricHintTapCover,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onPrimaryContainer,
-                          ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      setState(() {
-                        _showLyricHint = false;
-                      });
-                    },
-                    icon: Icon(
-                      Icons.close,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _showMarkDialog(
-      BuildContext context, int workId, String? workTitle) async {
-    final manager = WorkBookmarkManager(ref: ref, context: context);
-
-    await manager.showMarkDialog(
-      workId: workId,
-      currentProgress: _currentProgress,
-      currentRating: _currentRating,
-      workTitle: workTitle,
-      onChanged: (newProgress, newRating) {
-        if (mounted) {
-          setState(() {
-            _currentProgress = newProgress;
-            _currentRating = newRating;
-          });
-        }
-      },
-    );
-  }
-
   Future<void> _navigateToWorkDetail(BuildContext context, int workId) async {
     try {
-      if (context.mounted) {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => const Center(
-            child: CircularProgressIndicator(),
-          ),
-        );
-      }
-
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
       final apiService = ref.read(kikoeruApiServiceProvider);
       final workData = await apiService.getWork(workId);
       final work = Work.fromJson(workData);
-
       if (context.mounted) {
         Navigator.of(context).pop();
-
         Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (context) => WorkDetailScreen(work: work),
-          ),
+          MaterialPageRoute(builder: (_) => WorkDetailScreen(work: work)),
         );
       }
     } catch (e) {
       if (context.mounted) {
         Navigator.of(context).pop();
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(S.of(context).loadFailedWithError(e.toString()))),
+        SnackBarUtil.showError(
+          context,
+          S.of(context).loadFailedWithError(e.toString()),
         );
       }
     }

@@ -1,0 +1,15 @@
+94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d android/app/runtime-cpu/assets/llama.cpp-LICENSE.txt
+7c3a1f2b780dbadfdad840906b08270e350aeb3c7b084805c5faba84b9aa2bbb android/app/runtime-cpu/jniLibs/arm64-v8a/libggml.so
+15fee9efcebabf675c502fd4c080bfe27407c02cd248fc6301b3f473318d8dac android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-base.so
+9f6f6eeab5d42ed832c9a7793b2b44027e0f51ae3f8a8e023c62a5a96ad91986 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv8.0_1.so
+6b9a7f20ff4212c6fa2083cfab01ff18122d8230759771e934091863a554c8f2 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv8.2_1.so
+9c0772c59f3ead0aa736ffca944882511e5462ee529670e363bd2ca633e0d83b android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv8.2_2.so
+6525e856f5bc1dc1873010615151e71a6a47cc52b5d54664f27e75bef15e9ee9 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv8.6_1.so
+a606c3c3432267efc00fe5354d35df1b2b09ae7a6eb010a49320d7f12a2dd777 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv9.0_1.so
+efef665da492898e59fb999756d91596981a2f419de89bd8420e2a42d5d1d6d6 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv9.2_1.so
+5bb50d1093ac435a5789eddede9c77acc032f5f40f2bfaff9b24aee37981db00 android/app/runtime-cpu/jniLibs/arm64-v8a/libggml-cpu-android_armv9.2_2.so
+2912ce33b9ffb8ca1aff2523da3a0b28900f5ee34460b33a5f74cbae02300548 android/app/runtime-cpu/jniLibs/arm64-v8a/libllama.so
+aca09e74af9476a0aaadf515a892a2f7fd9b5e0cd2f3df16c1c482ae49b4e215 android/app/runtime-cpu/jniLibs/arm64-v8a/libllama-common.so
+e6b6c9e694a92c5289c413c5a5b8e92171feea0cdf2ea9c1a39be64b301d208f android/app/runtime-cpu/jniLibs/arm64-v8a/libllama-server-impl.so
+4108e01a417db60582db1d99dff218c0c30b68ec5b533d64fd43bd2c5d32488a android/app/runtime-cpu/jniLibs/arm64-v8a/libmtmd.so
+db82377125f69e87c06b402bba1af072e2a4c4cc9945946e4d6378cc213a84d7 android/app/runtime-cpu/jniLibs/arm64-v8a/libqwen_llama_server.so

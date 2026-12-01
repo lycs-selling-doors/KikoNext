@@ -1,6 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../providers/theme_provider.dart';
+import 'kiko_next_palette.dart';
+
+export 'kiko_next_palette.dart';
 
 class AppTheme {
   // iOS 使用 Cupertino 转场以支持侧滑返回
@@ -115,48 +119,84 @@ class AppTheme {
 
   static ThemeData lightTheme(ColorScheme? lightDynamic,
       [ColorSchemeType? themeType, Locale? locale]) {
+    final resolvedType = themeType ?? ColorSchemeType.oceanBlue;
+    const palette = KikoNextPalette.light;
     final ColorScheme colorScheme;
     if (lightDynamic != null) {
       colorScheme = lightDynamic;
     } else {
-      colorScheme =
-          _getColorScheme(themeType ?? ColorSchemeType.oceanBlue, false);
+      colorScheme = _getColorScheme(resolvedType, false);
     }
 
     return ThemeData(
       useMaterial3: true,
+      brightness: Brightness.light,
       colorScheme: colorScheme,
+      scaffoldBackgroundColor:
+          resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
       textTheme: _getTextTheme(),
       fontFamilyFallback: _platformFontFamilyFallback(
         locale ?? WidgetsBinding.instance.platformDispatcher.locale,
       ),
       pageTransitionsTheme: _pageTransitionsTheme,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: colorScheme.primary.withValues(alpha: 0.10),
+      hoverColor: colorScheme.primary.withValues(alpha: 0.04),
+      dividerColor: palette.border,
+      extensions: const [KikoNextPalette.light],
       appBarTheme: AppBarTheme(
         centerTitle: true,
         elevation: 0,
-        scrolledUnderElevation: 1,
-        backgroundColor: colorScheme.surface,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor:
+            resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
+        systemOverlayStyle: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+        ),
       ),
-      cardTheme: const CardThemeData(
-        elevation: 2,
+      cardTheme: CardThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        color: resolvedType == ColorSchemeType.oceanBlue
+            ? palette.surface
+            : colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
+          borderRadius: const BorderRadius.all(Radius.circular(14)),
+          side: BorderSide(color: palette.border, width: 1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(16)),
+          side: BorderSide(color: palette.border, width: 1),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: colorScheme.surface,
-        indicatorColor: colorScheme.primaryContainer,
-        labelTextStyle: WidgetStateProperty.all(
-          TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: colorScheme.onSurface,
-          ),
-        ),
+        elevation: 0,
+        backgroundColor: palette.tabbar,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: Colors.transparent,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? colorScheme.primary : palette.dim,
+          );
+        }),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        shape: RoundedRectangleBorder(
+      bottomSheetTheme: BottomSheetThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: palette.surface,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
       ),
@@ -168,48 +208,84 @@ class AppTheme {
 
   static ThemeData darkTheme(ColorScheme? darkDynamic,
       [ColorSchemeType? themeType, Locale? locale]) {
+    final resolvedType = themeType ?? ColorSchemeType.oceanBlue;
+    const palette = KikoNextPalette.dark;
     final ColorScheme colorScheme;
     if (darkDynamic != null) {
       colorScheme = darkDynamic;
     } else {
-      colorScheme =
-          _getColorScheme(themeType ?? ColorSchemeType.oceanBlue, true);
+      colorScheme = _getColorScheme(resolvedType, true);
     }
 
     return ThemeData(
       useMaterial3: true,
+      brightness: Brightness.dark,
       colorScheme: colorScheme,
+      scaffoldBackgroundColor:
+          resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
       textTheme: _getTextTheme(),
       fontFamilyFallback: _platformFontFamilyFallback(
         locale ?? WidgetsBinding.instance.platformDispatcher.locale,
       ),
       pageTransitionsTheme: _pageTransitionsTheme,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: colorScheme.primary.withValues(alpha: 0.10),
+      hoverColor: colorScheme.primary.withValues(alpha: 0.04),
+      dividerColor: palette.border,
+      extensions: const [KikoNextPalette.dark],
       appBarTheme: AppBarTheme(
         centerTitle: true,
         elevation: 0,
-        scrolledUnderElevation: 1,
-        backgroundColor: colorScheme.surface,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor:
+            resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
+        systemOverlayStyle: const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          statusBarBrightness: Brightness.dark,
+        ),
       ),
-      cardTheme: const CardThemeData(
-        elevation: 2,
+      cardTheme: CardThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        color: resolvedType == ColorSchemeType.oceanBlue
+            ? palette.surface
+            : colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
+          borderRadius: const BorderRadius.all(Radius.circular(14)),
+          side: BorderSide(color: palette.border, width: 1),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: palette.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(16)),
+          side: BorderSide(color: palette.border, width: 1),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: colorScheme.surface,
-        indicatorColor: colorScheme.primaryContainer,
-        labelTextStyle: WidgetStateProperty.all(
-          TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-            color: colorScheme.onSurface,
-          ),
-        ),
+        elevation: 0,
+        backgroundColor: palette.tabbar,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: Colors.transparent,
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? colorScheme.primary : palette.dim,
+          );
+        }),
       ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        shape: RoundedRectangleBorder(
+      bottomSheetTheme: BottomSheetThemeData(
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        backgroundColor: palette.surface,
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
       ),
@@ -242,51 +318,65 @@ class AppTheme {
     return getColorScheme(type, isDark);
   }
 
-  // ========== 海洋蓝主题 ==========
+  // ========== KikoNext Flat Ocean Blue ==========
   static const _oceanBlueLight = ColorScheme(
     brightness: Brightness.light,
-    primary: Color(0xFF146683),
+    primary: Color(0xFF2F6FE4),
     onPrimary: Color(0xFFFFFFFF),
-    primaryContainer: Color(0xFFBFE9FF),
-    onPrimaryContainer: Color(0xFF001F2A),
-    secondary: Color(0xFF4D616C),
+    primaryContainer: Color(0xFFDCE8FC),
+    onPrimaryContainer: Color(0xFF17233D),
+    secondary: Color(0xFF4F46E5),
     onSecondary: Color(0xFFFFFFFF),
-    secondaryContainer: Color(0xFFD0E6F2),
-    onSecondaryContainer: Color(0xFF081E27),
-    tertiary: Color(0xFF5E5B7D),
+    secondaryContainer: Color(0xFFEEF2FA),
+    onSecondaryContainer: Color(0xFF17233D),
+    tertiary: Color(0xFF0EA371),
     onTertiary: Color(0xFFFFFFFF),
-    tertiaryContainer: Color(0xFFE4DFFF),
-    onTertiaryContainer: Color(0xFF1A1836),
-    error: Color(0xFFBA1A1A),
+    tertiaryContainer: Color(0xFFD9F3EA),
+    onTertiaryContainer: Color(0xFF073B29),
+    error: Color(0xFFD6455A),
     onError: Color(0xFFFFFFFF),
-    errorContainer: Color(0xFFFFDAD6),
-    onErrorContainer: Color(0xFF410002),
-    surface: Color(0xFFFAFCFF),
-    onSurface: Color(0xFF171C1F),
-    onSurfaceVariant: Color(0xFF40484C),
+    errorContainer: Color(0xFFFDE3E7),
+    onErrorContainer: Color(0xFF5A111D),
+    surface: Color(0xFFFFFFFF),
+    onSurface: Color(0xFF17233D),
+    onSurfaceVariant: Color(0xFF5D6F96),
+    surfaceContainerLowest: Color(0xFFF2F5FB),
+    surfaceContainerLow: Color(0xFFFFFFFF),
+    surfaceContainer: Color(0xFFEEF2FA),
+    surfaceContainerHigh: Color(0xFFDCE5F2),
+    surfaceContainerHighest: Color(0xFFDCE5F2),
+    outline: Color(0xFF8A97B8),
+    outlineVariant: Color(0xFFD5DDED),
   );
 
   static const _oceanBlueDark = ColorScheme(
     brightness: Brightness.dark,
-    primary: Color(0xFF8CCFF0),
-    onPrimary: Color(0xFF003547),
-    primaryContainer: Color(0xFF004D65),
-    onPrimaryContainer: Color(0xFFBFE9FF),
-    secondary: Color(0xFFB4CAD6),
-    onSecondary: Color(0xFF1F333D),
-    secondaryContainer: Color(0xFF364954),
-    onSecondaryContainer: Color(0xFFD0E6F2),
-    tertiary: Color(0xFFC7C2EA),
-    onTertiary: Color(0xFF2F2D4C),
-    tertiaryContainer: Color(0xFF464364),
-    onTertiaryContainer: Color(0xFFE4DFFF),
-    error: Color(0xFFFFB4AB),
-    onError: Color(0xFF690005),
-    errorContainer: Color(0xFF93000A),
-    onErrorContainer: Color(0xFFFFB4AB),
-    surface: Color(0xFF0F1417),
-    onSurface: Color(0xFFDFE3E7),
-    onSurfaceVariant: Color(0xFFC0C8CD),
+    primary: Color(0xFF4F8EF7),
+    onPrimary: Color(0xFFFFFFFF),
+    primaryContainer: Color(0xFF1C2D4D),
+    onPrimaryContainer: Color(0xFFE9EEFB),
+    secondary: Color(0xFF3B6FE0),
+    onSecondary: Color(0xFFFFFFFF),
+    secondaryContainer: Color(0xFF1A2133),
+    onSecondaryContainer: Color(0xFF9DB0D4),
+    tertiary: Color(0xFF3ECF9A),
+    onTertiary: Color(0xFF08281D),
+    tertiaryContainer: Color(0xFF14352B),
+    onTertiaryContainer: Color(0xFF3ECF9A),
+    error: Color(0xFFEF6B7C),
+    onError: Color(0xFFFFFFFF),
+    errorContainer: Color(0xFF3B1A24),
+    onErrorContainer: Color(0xFFEF6B7C),
+    surface: Color(0xFF131826),
+    onSurface: Color(0xFFE9EEFB),
+    onSurfaceVariant: Color(0xFF9DB0D4),
+    surfaceContainerLowest: Color(0xFF0B0E15),
+    surfaceContainerLow: Color(0xFF131826),
+    surfaceContainer: Color(0xFF1A2133),
+    surfaceContainerHigh: Color(0xFF232C44),
+    surfaceContainerHighest: Color(0xFF232C44),
+    outline: Color(0xFF6C7EA3),
+    outlineVariant: Color(0xFF242E46),
   );
 
   // ========== 森林绿主题 ==========
