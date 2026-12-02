@@ -1,0 +1,4 @@
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+-keep class com.kikonext.asr.** { *; }
+-keep class com.meteor.kikoeruflutter.** { *; }

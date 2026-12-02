@@ -15,7 +15,7 @@ import java.util.Map;
  * Single-threaded CPU ONNX Runtime Mobile runner for asmr_tiny_crnn_v3_r18_final.onnx.
  */
 final class V3CrnnVad implements AutoCloseable {
-    static final String ASSET = "asmr_tiny_crnn_v3_r18_final.onnx";
+    static final String ASSET = "flutter_assets/assets/asr/asmr_tiny_crnn_v3_r18_final.onnx";
     static final String SHA256 = "620a53d79391c410d896f3598423725d3a63adc280e0f7b68d42c1eb36e69246";
     private static final int HIDDEN_SIZE = 2 * 1 * 96; // (2, B=1, 96)
     private static final long[] H_SHAPE = {2, 1, 96};

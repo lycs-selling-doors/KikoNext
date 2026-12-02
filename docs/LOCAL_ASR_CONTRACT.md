@@ -18,7 +18,7 @@ Two Android product flavors exist under `flavorDimensions += "runtime"`:
 | `snapdragon` | `false` | `""` | `llama.cpp b12470` Snapdragon arm64 (CPU + Hexagon `HTP0`) | `onnxruntime-android-qnn:1.29.0` |
 | `cpu` | `true` | `"-cpu"` | `llama.cpp b12470` generic ARM64 CPU | `onnxruntime-android:1.29.0` |
 
-Both flavors bundle `android/app/src/main/assets/asmr_tiny_crnn_v3_r18_final.onnx` (768 KiB, SHA-256 `620a53d79391c410d896f3598423725d3a63adc280e0f7b68d42c1eb36e69246`) and run `V3CrnnVad` on 1-thread CPU ONNX Runtime.
+Both flavors bundle `assets/asr/asmr_tiny_crnn_v3_r18_final.onnx` through Flutter assets (768 KiB, SHA-256 `620a53d79391c410d896f3598423725d3a63adc280e0f7b68d42c1eb36e69246`) and run `V3CrnnVad` on 1-thread CPU ONNX Runtime.
 
 ## 3. Pinned ASR Model Catalog
 
@@ -154,11 +154,12 @@ Arguments:
 ```
 Starts `LocalAsrService` as a foreground service (`dataSync`), queues the job, and returns the created job map.
 
-### 4.10 `pauseJob`, `resumeJob`, `cancelJob`, `getJobs`
+### 4.10 `pauseJob`, `resumeJob`, `cancelJob`, `getJobs`, `clearFinishedJobs`
 - `pauseJob({ "jobId": String })` -> `bool`
 - `resumeJob({ "jobId": String })` -> `bool`
 - `cancelJob({ "jobId": String })` -> `bool`
 - `getJobs()` -> `List<Map<String, Object?>>`
+- `clearFinishedJobs()` -> `List<Map<String, Object?>>` (removes finished/failed/cancelled history entries and returns remaining jobs)
 
 Job object schema:
 ```json

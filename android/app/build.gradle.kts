@@ -82,6 +82,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // The prebuilt libraries retain their symbols in the APK. Skip the separate NDK symbol export.
             ndk.debugSymbolLevel = "none"
             signingConfig = if (hasReleaseKeystore) {

@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../../../l10n/app_localizations.dart';
@@ -56,6 +57,9 @@ class WorkCoverFrame extends StatelessWidget {
                     isLandscape ? mediaSize.width * 0.45 : double.infinity,
               ),
               child: PrivacyBlurCover(
+                key: ValueKey(heroTag),
+                ageRating: age,
+                allowTapReveal: true,
                 borderRadius: BorderRadius.circular(12),
                 child: Stack(
                   fit: StackFit.passthrough,

@@ -195,6 +195,17 @@ class LocalAsrService {
         .toList(growable: false);
   }
 
+  Future<List<LocalAsrJob>> clearFinishedJobs() async {
+    if (!isSupported) return const [];
+    final raw =
+        await _methodChannel.invokeListMethod<Object?>('clearFinishedJobs');
+    if (raw == null) return const [];
+    return raw
+        .whereType<Map<Object?, Object?>>()
+        .map(LocalAsrJob.fromMap)
+        .toList(growable: false);
+  }
+
   Future<bool> unloadRuntime() async {
     if (!isSupported) return false;
     return (await _methodChannel.invokeMethod<bool>('unloadRuntime')) ?? false;

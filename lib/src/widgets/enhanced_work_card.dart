@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -219,7 +220,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 0,
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(10),
         side: BorderSide(color: p.border, width: 1),
       ),
       child: InkWell(
@@ -366,7 +367,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 0,
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(10),
         side: BorderSide(color: p.border, width: 1),
       ),
       child: InkWell(
@@ -568,7 +569,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
           elevation: 0,
           color: p.surface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             side: BorderSide(color: p.border, width: 1),
           ),
           child: InkWell(
@@ -845,6 +846,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
     return Hero(
       tag: 'work_cover_${widget.work.id}',
       child: PrivacyBlurCover(
+        ageRating: widget.work.age,
         borderRadius: BorderRadius.circular(4),
         child: RepaintBoundary(
           child: CachedNetworkImage(

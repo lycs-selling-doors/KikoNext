@@ -1,5 +1,8 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+/// KikoNext original flat "Acoustic Studio" color system
+/// (Obsidian Charcoal + Electric Violet in dark mode; Warm Architectural Paper + Deep Indigo in light mode).
 class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
   const KikoNextPalette({
     required this.bg,
@@ -36,6 +39,7 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
   final Color accent2;
   final Color green;
   final Color orange;
+  Color get amber => orange;
   final Color red;
   final Color line;
   final Color tabbar;
@@ -44,47 +48,47 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
   final Color border;
 
   static const dark = KikoNextPalette(
-    bg: Color(0xFF0B0E15),
-    bg2: Color(0xFF10141F),
-    surface: Color(0xFF131826),
-    surface2: Color(0xFF1A2133),
-    surface3: Color(0xFF232C44),
-    track: Color(0xFF3A4A6E),
-    text: Color(0xFFE9EEFB),
-    muted: Color(0xFF9DB0D4),
-    dim: Color(0xFF6C7EA3),
-    accent: Color(0xFF4F8EF7),
-    accent2: Color(0xFF3B6FE0),
-    green: Color(0xFF3ECF9A),
-    orange: Color(0xFFF0B44C),
-    red: Color(0xFFEF6B7C),
-    line: Color(0x22000000),
-    tabbar: Color(0xFF0E131E),
-    mini: Color(0xFF131826),
-    toast: Color(0xFF181F30),
-    border: Color(0xFF242E46),
+    bg: Color(0xFF111113),
+    bg2: Color(0xFF17171B),
+    surface: Color(0xFF1B1B20),
+    surface2: Color(0xFF23232A),
+    surface3: Color(0xFF2D2D36),
+    track: Color(0xFF3A3A47),
+    text: Color(0xFFF4F4F6),
+    muted: Color(0xFFA0A1AD),
+    dim: Color(0xFF6E707D),
+    accent: Color(0xFF7C6CF6),
+    accent2: Color(0xFF6454E8),
+    green: Color(0xFF2DD4BF),
+    orange: Color(0xFFF59E0B),
+    red: Color(0xFFF43F5E),
+    line: Color(0x28FFFFFF),
+    tabbar: Color(0xFF141418),
+    mini: Color(0xFF19191F),
+    toast: Color(0xFF222229),
+    border: Color(0xFF2E2E38),
   );
 
   static const light = KikoNextPalette(
-    bg: Color(0xFFF2F5FB),
-    bg2: Color(0xFFE9EEF8),
+    bg: Color(0xFFF7F6F2),
+    bg2: Color(0xFFEFECE6),
     surface: Color(0xFFFFFFFF),
-    surface2: Color(0xFFEEF2FA),
-    surface3: Color(0xFFDCE5F2),
-    track: Color(0xFFB7C4DC),
-    text: Color(0xFF17233D),
-    muted: Color(0xFF5D6F96),
-    dim: Color(0xFF8A97B8),
-    accent: Color(0xFF2F6FE4),
-    accent2: Color(0xFF4F46E5),
-    green: Color(0xFF0EA371),
-    orange: Color(0xFFC07E12),
-    red: Color(0xFFD6455A),
-    line: Color(0x1A17233D),
+    surface2: Color(0xFFF2F0EB),
+    surface3: Color(0xFFE6E3DC),
+    track: Color(0xFFC9C5BC),
+    text: Color(0xFF18181B),
+    muted: Color(0xFF5C5C66),
+    dim: Color(0xFF8C8C96),
+    accent: Color(0xFF5B4CE2),
+    accent2: Color(0xFF4738C9),
+    green: Color(0xFF0D9488),
+    orange: Color(0xFFD97706),
+    red: Color(0xFFE11D48),
+    line: Color(0x1A18181B),
     tabbar: Color(0xFFFFFFFF),
     mini: Color(0xFFFFFFFF),
     toast: Color(0xFFFFFFFF),
-    border: Color(0xFFD5DDED),
+    border: Color(0xFFE2DFD7),
   );
 
   @override
@@ -102,6 +106,7 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
     Color? accent2,
     Color? green,
     Color? orange,
+    Color? amber,
     Color? red,
     Color? line,
     Color? tabbar,
@@ -122,7 +127,7 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
       accent: accent ?? this.accent,
       accent2: accent2 ?? this.accent2,
       green: green ?? this.green,
-      orange: orange ?? this.orange,
+      orange: orange ?? amber ?? this.orange,
       red: red ?? this.red,
       line: line ?? this.line,
       tabbar: tabbar ?? this.tabbar,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,7 @@ import '../widgets/player/player_cover_widget.dart';
 import '../widgets/player/playlist_dialog.dart';
 import '../widgets/player/sleep_timer_dialog.dart';
 import '../widgets/subtitle_adjustment_dialog.dart';
+import '../widgets/subtitle_polish_dialog.dart';
 import 'local_asr_screen.dart';
 import 'work_detail_screen.dart';
 
@@ -42,7 +45,10 @@ class AudioPlayerScreen extends ConsumerStatefulWidget {
 
 class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   static const _lyricTranslationConfirmKey = 'lyric_translation_confirmed_once';
+  static final _artworkColorCache = <String, ({Color accent, Color wash})>{};
 
+  String? _extractedCoverKey;
+  ({Color accent, Color wash})? _artworkColors;
   bool _isSeekingManually = false;
   double _seekValue = 0.0;
   int? _currentWorkId;
@@ -116,6 +122,77 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         : '$normalizedHost/api/cover/$workId';
   }
 
+  void _updateArtworkColors(String? coverUrl, Brightness brightness) {
+    final cacheKey = coverUrl == null ? null : '${brightness.name}|$coverUrl';
+    if (_extractedCoverKey == cacheKey) return;
+    _extractedCoverKey = cacheKey;
+    _artworkColors = cacheKey == null ? null : _artworkColorCache[cacheKey];
+    if (cacheKey == null || coverUrl == null || _artworkColors != null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _extractedCoverKey == cacheKey) {
+        unawaited(_extractArtworkColors(coverUrl, brightness, cacheKey));
+      }
+    });
+  }
+
+  Future<void> _extractArtworkColors(
+    String coverUrl,
+    Brightness brightness,
+    String cacheKey,
+  ) async {
+    try {
+      final ImageProvider provider = LocalFileUrl.isLocalFileUrl(coverUrl)
+          ? FileImage(File(LocalFileUrl.pathFromUrl(coverUrl)!))
+          : CachedNetworkImageProvider(coverUrl);
+      final scheme = await ColorScheme.fromImageProvider(
+        provider: ResizeImage(provider, width: 72, height: 72),
+        brightness: brightness,
+      );
+      if (!mounted || _extractedCoverKey != cacheKey) return;
+
+      final isDark = brightness == Brightness.dark;
+      final hsl = HSLColor.fromColor(scheme.primary);
+      final accent = hsl
+          .withSaturation(hsl.saturation.clamp(0.38, 0.78))
+          .withLightness(
+            hsl.lightness.clamp(isDark ? 0.56 : 0.34, isDark ? 0.72 : 0.50),
+          )
+          .toColor();
+      final colors = (accent: accent, wash: scheme.primary);
+      if (_artworkColorCache.length == 24 &&
+          !_artworkColorCache.containsKey(cacheKey)) {
+        _artworkColorCache.remove(_artworkColorCache.keys.first);
+      }
+      _artworkColorCache[cacheKey] = colors;
+      setState(() => _artworkColors = colors);
+    } catch (_) {
+      // The studio palette remains available when artwork cannot be decoded.
+    }
+  }
+
+  Color _whiteControlFill(KikoNextPalette p) {
+    final accent = p.accent;
+    const maxLuminance = 1.05 / 4.5 - 0.05;
+    if (_artworkColors?.accent != accent ||
+        accent.computeLuminance() <= maxLuminance) {
+      return accent;
+    }
+    // Preserve the artwork hue while giving white text 4.5:1 contrast.
+    var lower = 0.0;
+    var upper = 1.0;
+    for (var i = 0; i < 8; i++) {
+      final mid = (lower + upper) / 2;
+      if (Color.lerp(accent, Colors.black, mid)!.computeLuminance() >
+          maxLuminance) {
+        lower = mid;
+      } else {
+        upper = mid;
+      }
+    }
+    return Color.lerp(accent, Colors.black, upper)!;
+  }
+
   void _handleSeekChanged(double value) {
     final dur = ref.read(durationProvider).value ?? Duration.zero;
     setState(() {
@@ -135,7 +212,9 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     setState(() {
       _seekingPosition = newPosition;
     });
-    ref.read(audioPlayerControllerProvider.notifier).seekAndPersist(newPosition);
+    ref
+        .read(audioPlayerControllerProvider.notifier)
+        .seekAndPersist(newPosition);
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) {
         setState(() {
@@ -172,6 +251,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
     final currentTrack = ref.watch(currentTrackProvider);
+    final dynamicColorEnabled = ref.watch(playerDynamicColorProvider);
     final isPlaying = ref.watch(isPlayingProvider);
     final position = ref.watch(positionProvider);
     final duration = ref.watch(durationProvider);
@@ -185,40 +265,73 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
 
     final brightness = Theme.of(context).brightness;
     final systemOverlayStyle = transparentSystemBarsForBrightness(brightness);
+    final track = currentTrack.valueOrNull;
+    final coverUrl = track == null
+        ? null
+        : _buildWorkCoverUrl(track.workId, track.artworkUrl) ??
+              track.artworkUrl;
+    _updateArtworkColors(dynamicColorEnabled ? coverUrl : null, brightness);
+    final colors = _artworkColors;
+    final effectivePalette = dynamicColorEnabled && colors != null
+        ? p.copyWith(accent: colors.accent)
+        : p;
+    final wash = colors?.wash;
+    final isDark = brightness == Brightness.dark;
+    final ambientColor = wash == null
+        ? p.bg
+        : Color.alphaBlend(wash.withValues(alpha: isDark ? 0.22 : 0.13), p.bg);
+    final appBarColor = wash == null
+        ? p.bg
+        : Color.alphaBlend(wash.withValues(alpha: isDark ? 0.12 : 0.07), p.bg);
 
     if (_isLyricLocked) {
       return Scaffold(
         backgroundColor: p.bg,
-        body: _buildPortraitLyricView(p),
+        body: _buildPortraitLyricView(effectivePalette),
       );
     }
 
     return Scaffold(
       backgroundColor: p.bg,
-      appBar: _buildAppBar(context, p, systemOverlayStyle),
-      body: SafeArea(
-        top: false,
-        child: isLandscape
-            ? _buildLandscapeLayout(
-                context,
-                p,
-                currentTrack,
-                isPlaying,
-                position,
-                duration,
-                audioState,
-                isTrackLoading,
-              )
-            : _buildPortraitLayout(
-                context,
-                p,
-                currentTrack,
-                isPlaying,
-                position,
-                duration,
-                audioState,
-                isTrackLoading,
-              ),
+      appBar: _buildAppBar(
+        context,
+        effectivePalette,
+        systemOverlayStyle,
+        appBarColor,
+      ),
+      body: AnimatedContainer(
+        duration: const Duration(milliseconds: 380),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [ambientColor, p.bg],
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: isLandscape
+              ? _buildLandscapeLayout(
+                  context,
+                  effectivePalette,
+                  currentTrack,
+                  isPlaying,
+                  position,
+                  duration,
+                  audioState,
+                  isTrackLoading,
+                )
+              : _buildPortraitLayout(
+                  context,
+                  effectivePalette,
+                  currentTrack,
+                  isPlaying,
+                  position,
+                  duration,
+                  audioState,
+                  isTrackLoading,
+                ),
+        ),
       ),
     );
   }
@@ -227,9 +340,11 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     BuildContext context,
     KikoNextPalette p,
     SystemUiOverlayStyle systemOverlayStyle,
+    Color backgroundColor,
   ) {
     return AppBar(
-      backgroundColor: p.bg,
+      backgroundColor: backgroundColor,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       systemOverlayStyle: systemOverlayStyle,
@@ -238,12 +353,30 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         icon: Icon(Icons.keyboard_arrow_down, color: p.text, size: 28),
         onPressed: () => Navigator.of(context).pop(),
       ),
-      title: Text(
-        '正在播放',
-        style: TextStyle(
-          color: p.text,
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
+      title: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: p.border, width: 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _stageModeButton(
+              p,
+              label: '封面',
+              selected: !_showLyricView,
+              onTap: () => setState(() => _showLyricView = false),
+            ),
+            const SizedBox(width: 2),
+            _stageModeButton(
+              p,
+              label: '歌词',
+              selected: _showLyricView,
+              onTap: () => setState(() => _showLyricView = true),
+            ),
+          ],
         ),
       ),
       actions: [
@@ -252,28 +385,18 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
             final lyricState = ref.watch(lyricControllerProvider);
             final hasLyrics =
                 lyricState.lyrics.isNotEmpty && !lyricState.isLoading;
+            if (!hasLyrics || !_showLyricView) {
+              return const SizedBox.shrink();
+            }
             return Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (hasLyrics) ...[
-                  IconButton(
-                    icon: Icon(
-                      _showLyricView ? Icons.album_outlined : Icons.lyrics_outlined,
-                      color: _showLyricView ? p.accent : p.muted,
-                      size: 20,
-                    ),
-                    onPressed: () =>
-                        setState(() => _showLyricView = !_showLyricView),
-                    tooltip: _showLyricView ? '返回封面' : '查看字幕',
-                  ),
-                  if (_showLyricView)
-                    IconButton(
-                      icon: Icon(Icons.fullscreen, color: p.muted, size: 20),
-                      onPressed: _enterLyricFullscreen,
-                      tooltip: S.of(context).fullscreenLyrics,
-                    ),
-                  _buildLyricTranslateAppBarButton(context, p),
-                ],
+                IconButton(
+                  icon: Icon(Icons.fullscreen, color: p.muted, size: 20),
+                  onPressed: _enterLyricFullscreen,
+                  tooltip: S.of(context).fullscreenLyrics,
+                ),
+                _buildLyricTranslateAppBarButton(context, p),
               ],
             );
           },
@@ -285,6 +408,32 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         ),
       ],
       automaticallyImplyLeading: false,
+    );
+  }
+
+  Widget _stageModeButton(
+    KikoNextPalette p, {
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? _whiteControlFill(p) : Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.white : p.muted,
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
     );
   }
 
@@ -321,8 +470,10 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
               });
             }
 
-            final workCoverUrl =
-                _buildWorkCoverUrl(track.workId, track.artworkUrl);
+            final workCoverUrl = _buildWorkCoverUrl(
+              track.workId,
+              track.artworkUrl,
+            );
             final asrState = ref.watch(localAsrProvider);
             final trackJob = asrState.jobForTrack(track.id);
 
@@ -335,93 +486,119 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                   else ...[
                     Expanded(
                       child: Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Consumer(
-                                builder: (context, ref, _) {
-                                  final lyricState =
-                                      ref.watch(lyricControllerProvider);
-                                  final hasLyrics =
-                                      lyricState.lyrics.isNotEmpty;
-                                  return PlayerCoverWidget(
-                                    track: track,
-                                    workCoverUrl: workCoverUrl,
-                                    onSeekBackward: () => ref
-                                        .read(audioPlayerControllerProvider
-                                            .notifier)
-                                        .seekBackward(
-                                            const Duration(seconds: 10)),
-                                    onSeekForward: () => ref
-                                        .read(audioPlayerControllerProvider
-                                            .notifier)
-                                        .seekForward(
-                                            const Duration(seconds: 10)),
-                                    onTap: hasLyrics
-                                        ? () => setState(
-                                            () => _showLyricView = true)
-                                        : null,
-                                  );
-                                },
-                              ),
-                            ),
-                            if (trackJob != null) ...[
-                              const SizedBox(height: 10),
-                              _buildInlineAsrPill(p, trackJob),
-                            ],
-                          ],
+                        child: Consumer(
+                          builder: (context, ref, _) {
+                            final lyricState = ref.watch(
+                              lyricControllerProvider,
+                            );
+                            final hasLyrics = lyricState.lyrics.isNotEmpty;
+                            return PlayerCoverWidget(
+                              track: track,
+                              workCoverUrl: workCoverUrl,
+                              onTap: hasLyrics
+                                  ? () => setState(() => _showLyricView = true)
+                                  : null,
+                            );
+                          },
                         ),
                       ),
                     ),
                     const SizedBox(height: 12),
-                    GestureDetector(
-                      onTap: () {
-                        if (ref
-                            .read(lyricControllerProvider)
-                            .lyrics
-                            .isNotEmpty) {
-                          setState(() => _showLyricView = true);
-                        }
-                      },
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            track.title,
-                            style: TextStyle(
-                              color: p.text,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          if (track.album != null || track.artist != null)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: GestureDetector(
+                        onTap: () {
+                          if (ref
+                              .read(lyricControllerProvider)
+                              .lyrics
+                              .isNotEmpty) {
+                            setState(() => _showLyricView = true);
+                          }
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
                             Text(
-                              [
-                                if (track.album != null &&
-                                    track.album!.isNotEmpty)
-                                  track.album!,
-                                if (track.artist != null &&
-                                    track.artist!.isNotEmpty)
-                                  track.artist!,
-                              ].join(' · '),
+                              track.title,
                               style: TextStyle(
-                                color: p.muted,
-                                fontSize: 12.5,
+                                color: p.text,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                                height: 1.25,
                               ),
-                              textAlign: TextAlign.center,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                          const SizedBox(height: 4),
-                          const LyricDisplay(albumName: null),
-                        ],
+                            if (track.album != null ||
+                                track.artist != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                [
+                                  if (track.album != null &&
+                                      track.album!.isNotEmpty)
+                                    track.album!,
+                                  if (track.artist != null &&
+                                      track.artist!.isNotEmpty)
+                                    track.artist!,
+                                ].join(' · '),
+                                style: TextStyle(
+                                  color: p.muted,
+                                  fontSize: 12.5,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                            const SizedBox(height: 4),
+                            const LyricDisplay(albumName: null),
+                          ],
+                        ),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: trackJob != null
+                          ? _buildInlineAsrPill(p, trackJob)
+                          : InkWell(
+                              onTap: () => _handleLocalAsrAction(
+                                context,
+                                track,
+                                trackJob,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: p.border, width: 1),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.graphic_eq,
+                                      size: 14,
+                                      color: p.accent,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '本地 AI 听写字幕',
+                                      style: TextStyle(
+                                        color: p.muted,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -465,8 +642,10 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
             if (track == null) {
               return Center(child: Text(S.of(context).noAudioPlaying));
             }
-            final workCoverUrl =
-                _buildWorkCoverUrl(track.workId, track.artworkUrl);
+            final workCoverUrl = _buildWorkCoverUrl(
+              track.workId,
+              track.artworkUrl,
+            );
             return Row(
               children: [
                 Expanded(
@@ -479,12 +658,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                           track: track,
                           workCoverUrl: workCoverUrl,
                           isLandscape: true,
-                          onSeekBackward: () => ref
-                              .read(audioPlayerControllerProvider.notifier)
-                              .seekBackward(const Duration(seconds: 10)),
-                          onSeekForward: () => ref
-                              .read(audioPlayerControllerProvider.notifier)
-                              .seekForward(const Duration(seconds: 10)),
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -556,12 +729,13 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   }) {
     final pos = position.value ?? Duration.zero;
     final dur = duration.value ?? Duration.zero;
-    final sliderValue = (_isSeekingManually
-            ? _seekValue
-            : (dur.inMilliseconds > 0
-                ? pos.inMilliseconds / dur.inMilliseconds
-                : 0.0))
-        .clamp(0.0, 1.0);
+    final sliderValue =
+        (_isSeekingManually
+                ? _seekValue
+                : (dur.inMilliseconds > 0
+                      ? pos.inMilliseconds / dur.inMilliseconds
+                      : 0.0))
+            .clamp(0.0, 1.0);
     final displayPos = _isSeekingManually
         ? Duration(milliseconds: (_seekValue * dur.inMilliseconds).round())
         : pos;
@@ -615,45 +789,29 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         ),
         const SizedBox(height: 8),
 
-        // Main transport row (Screenshot 2)
+        // Main transport row (KikoNext Studio)
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             IconButton(
-              onPressed: () {
-                final nextMode = switch (audioState.repeatMode) {
-                  LoopMode.off => LoopMode.one,
-                  LoopMode.one => LoopMode.all,
-                  LoopMode.all => LoopMode.off,
-                };
-                ref
-                    .read(audioPlayerControllerProvider.notifier)
-                    .setRepeatMode(nextMode);
-              },
-              icon: Icon(
-                switch (audioState.repeatMode) {
-                  LoopMode.off => Icons.playlist_play,
-                  LoopMode.one => Icons.repeat_one,
-                  LoopMode.all => Icons.repeat_on,
-                },
-                color: audioState.repeatMode == LoopMode.off
-                    ? p.muted
-                    : p.accent,
-                size: 24,
-              ),
+              onPressed: () => ref
+                  .read(audioPlayerControllerProvider.notifier)
+                  .seekBackward(const Duration(seconds: 10)),
+              icon: Icon(Icons.replay_10_rounded, color: p.muted, size: 25),
+              tooltip: '-10s',
             ),
             IconButton(
               onPressed: () => ref
                   .read(audioPlayerControllerProvider.notifier)
                   .skipToPrevious(),
-              icon: Icon(Icons.skip_previous, color: p.text, size: 30),
+              icon: Icon(Icons.skip_previous_rounded, color: p.text, size: 30),
             ),
             Container(
               width: 58,
-              height: 58,
+              height: 46,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: p.accent,
+                borderRadius: BorderRadius.circular(14),
+                color: _whiteControlFill(p),
               ),
               child: IconButton(
                 onPressed: () {
@@ -664,36 +822,96 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                   }
                 },
                 icon: Icon(
-                  isPlaying ? Icons.pause : Icons.play_arrow,
+                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   color: Colors.white,
-                  size: 32,
+                  size: 30,
                 ),
               ),
             ),
             IconButton(
               onPressed: () =>
                   ref.read(audioPlayerControllerProvider.notifier).skipToNext(),
-              icon: Icon(Icons.skip_next, color: p.text, size: 30),
+              icon: Icon(Icons.skip_next_rounded, color: p.text, size: 30),
             ),
             IconButton(
-              onPressed: () => _showSpeedDialog(context, p, audioState.speed),
-              icon: Text(
-                '${audioState.speed.toStringAsFixed(1)}x',
-                style: TextStyle(
-                  color: audioState.speed != 1.0 ? p.accent : p.muted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
+              onPressed: () => ref
+                  .read(audioPlayerControllerProvider.notifier)
+                  .seekForward(const Duration(seconds: 10)),
+              icon: Icon(Icons.forward_10_rounded, color: p.muted, size: 25),
+              tooltip: '+10s',
             ),
           ],
         ),
         const SizedBox(height: 10),
 
-        // Volume row + 响度提升 card (Screenshot 2)
+        // Compact Speed + Repeat + Volume + Loudness Boost row
         Row(
           children: [
-            Icon(Icons.volume_up_outlined, color: p.muted, size: 19),
+            InkWell(
+              onTap: () {
+                final nextMode = switch (audioState.repeatMode) {
+                  LoopMode.off => LoopMode.one,
+                  LoopMode.one => LoopMode.all,
+                  LoopMode.all => LoopMode.off,
+                };
+                ref
+                    .read(audioPlayerControllerProvider.notifier)
+                    .setRepeatMode(nextMode);
+              },
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: audioState.repeatMode == LoopMode.off
+                      ? p.surface
+                      : p.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: audioState.repeatMode == LoopMode.off
+                        ? p.border
+                        : p.accent,
+                  ),
+                ),
+                child: Icon(
+                  switch (audioState.repeatMode) {
+                    LoopMode.off => Icons.playlist_play,
+                    LoopMode.one => Icons.repeat_one,
+                    LoopMode.all => Icons.repeat_on,
+                  },
+                  color: audioState.repeatMode == LoopMode.off
+                      ? p.muted
+                      : p.accent,
+                  size: 16,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () => _showSpeedDialog(context, p, audioState.speed),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: audioState.speed != 1.0
+                      ? p.accent.withValues(alpha: 0.14)
+                      : p.surface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: audioState.speed != 1.0 ? p.accent : p.border,
+                  ),
+                ),
+                child: Text(
+                  '${audioState.speed.toStringAsFixed(1)}x',
+                  style: TextStyle(
+                    color: audioState.speed != 1.0 ? p.accent : p.muted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(Icons.volume_up_outlined, color: p.muted, size: 17),
             Expanded(
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
@@ -701,10 +919,12 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                   activeTrackColor: p.accent,
                   inactiveTrackColor: p.track,
                   thumbColor: p.accent,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 6),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 12),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 12,
+                  ),
                 ),
                 child: Slider(
                   value: audioState.volume.clamp(0.0, 1.0),
@@ -714,59 +934,47 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                 ),
               ),
             ),
-            SizedBox(
-              width: 34,
-              child: Text(
-                '${(audioState.volume * 100).round()}',
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  color: p.muted,
-                  fontSize: 12,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
             InkWell(
               onTap: () {
                 final nextDb = gainBoostOn ? 0.0 : 6.0;
-                ref.read(audioGainSettingsProvider.notifier).setDecibels(nextDb);
+                ref
+                    .read(audioGainSettingsProvider.notifier)
+                    .setDecibels(nextDb);
                 SnackBarUtil.showInfo(
                   context,
                   gainBoostOn ? '已关闭响度提升 (0 dB)' : '已开启响度提升 (+6.0 dB)',
                 );
               },
               onLongPress: () => _showGainDialog(context, p, gain.decibels),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                 decoration: BoxDecoration(
                   color: gainBoostOn
                       ? p.accent.withValues(alpha: 0.16)
                       : p.surface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(
                     color: gainBoostOn ? p.accent : p.border,
                     width: 1,
                   ),
                 ),
-                child: Column(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      Icons.volume_up,
-                      size: 16,
+                      Icons.graphic_eq,
+                      size: 14,
                       color: gainBoostOn ? p.accent : p.muted,
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(width: 4),
                     Text(
                       gainBoostOn
                           ? '+${gain.decibels.toStringAsFixed(0)}dB'
-                          : '响度提升',
+                          : '响度',
                       style: TextStyle(
                         color: gainBoostOn ? p.accent : p.muted,
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -825,9 +1033,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     VoidCallback? onTap,
     bool active = false,
   }) {
-    final fg = onTap == null
-        ? p.dim
-        : (active ? p.accent : p.muted);
+    final fg = onTap == null ? p.dim : (active ? p.accent : p.muted);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
@@ -853,18 +1059,16 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   }
 
   Widget _buildInlineAsrPill(KikoNextPalette p, LocalAsrJob job) {
-    final color = job.isCompleted
-        ? p.green
-        : (job.isFailed ? p.red : p.accent);
+    final color = job.isCompleted ? p.green : (job.isFailed ? p.red : p.accent);
     final label = job.isCompleted
         ? '本地字幕已生成'
         : (job.isFailed
-            ? '本地听写失败'
-            : '本地听写 ${(job.progress * 100).round()}%${job.latestRtf != null ? ' · RTF ${job.latestRtf!.toStringAsFixed(2)}' : ''}');
+              ? '本地听写失败'
+              : '本地听写 ${(job.progress * 100).round()}%${job.latestRtf != null ? ' · RTF ${job.latestRtf!.toStringAsFixed(2)}' : ''}');
     return InkWell(
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const LocalAsrScreen()),
-      ),
+      onTap: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const LocalAsrScreen())),
       borderRadius: BorderRadius.circular(20),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -924,56 +1128,125 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   }
 
   void _showSubtitleToolsSheet(BuildContext context, KikoNextPalette p) {
-    final isFloating = ref.read(floatingLyricEnabledProvider);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: p.surface,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.tune, color: p.accent),
-              title: Text(S.of(context).subtitleTimingAdjustment),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                showDialog(
-                  context: context,
-                  barrierColor: Colors.transparent,
-                  builder: (_) => const SubtitleAdjustmentDialog(),
-                );
-              },
-            ),
-            ListTile(
-              leading: Icon(
-                Icons.picture_in_picture_alt,
-                color: isFloating ? p.accent : p.muted,
+      elevation: 0,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        side: BorderSide(color: p.border),
+      ),
+      builder: (sheetCtx) => Consumer(
+        builder: (_, ref, _) {
+          final isFloating = ref.watch(floatingLyricEnabledProvider);
+          final dynamicColorEnabled = ref.watch(playerDynamicColorProvider);
+          final lyricState = ref.watch(lyricControllerProvider);
+          final hasLyrics = lyricState.lyrics.isNotEmpty;
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: Icon(Icons.tune, color: p.accent),
+                    title: Text(S.of(context).subtitleTimingAdjustment),
+                    onTap: () {
+                      Navigator.pop(sheetCtx);
+                      showDialog(
+                        context: context,
+                        barrierColor: Colors.transparent,
+                        builder: (_) => const SubtitleAdjustmentDialog(),
+                      );
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      Icons.picture_in_picture_alt,
+                      color: isFloating ? p.accent : p.muted,
+                    ),
+                    title: Text(S.of(context).floatingSubtitle),
+                    trailing: Switch(
+                      value: isFloating,
+                      onChanged: (_) {
+                        ref
+                            .read(floatingLyricEnabledProvider.notifier)
+                            .toggle();
+                        Navigator.pop(sheetCtx);
+                      },
+                    ),
+                    onTap: () {
+                      ref.read(floatingLyricEnabledProvider.notifier).toggle();
+                      Navigator.pop(sheetCtx);
+                    },
+                  ),
+                  ListTile(
+                    leading: Icon(Icons.graphic_eq, color: p.accent),
+                    title: const Text('打开本地听写控制台'),
+                    onTap: () {
+                      Navigator.pop(sheetCtx);
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const LocalAsrScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  ListTile(
+                    enabled: hasLyrics,
+                    leading: Icon(
+                      Icons.auto_awesome,
+                      color: hasLyrics ? p.accent : p.dim,
+                    ),
+                    title: const Text('AI 字幕润色 / 双语精校'),
+                    subtitle: Text(
+                      hasLyrics ? '保留时间轴，精校本地字幕或生成双语字幕' : '需先加载字幕',
+                    ),
+                    onTap: hasLyrics
+                        ? () {
+                            final localPath = LocalFileUrl.pathFromUrl(
+                              lyricState.lyricUrl,
+                            );
+                            final canSave =
+                                localPath != null &&
+                                RegExp(
+                                  r'\.(lrc|vtt)$',
+                                  caseSensitive: false,
+                                ).hasMatch(localPath);
+                            final title = ref
+                                .read(currentTrackProvider)
+                                .valueOrNull
+                                ?.title;
+                            Navigator.pop(sheetCtx);
+                            SubtitlePolishDialog.show(
+                              context,
+                              localFilePath: canSave ? localPath : null,
+                              initialLines: lyricState.lyrics,
+                              titleHint: title,
+                            );
+                          }
+                        : null,
+                  ),
+                  ListTile(
+                    leading: Icon(Icons.palette_outlined, color: p.accent),
+                    title: const Text('封面自动选色'),
+                    trailing: Switch(
+                      value: dynamicColorEnabled,
+                      activeThumbColor: p.accent,
+                      onChanged: (_) => ref
+                          .read(playerDynamicColorProvider.notifier)
+                          .toggle(),
+                    ),
+                    onTap: () =>
+                        ref.read(playerDynamicColorProvider.notifier).toggle(),
+                  ),
+                ],
               ),
-              title: Text(S.of(context).floatingSubtitle),
-              trailing: Switch(
-                value: isFloating,
-                onChanged: (_) {
-                  ref.read(floatingLyricEnabledProvider.notifier).toggle();
-                  Navigator.pop(sheetCtx);
-                },
-              ),
-              onTap: () {
-                ref.read(floatingLyricEnabledProvider.notifier).toggle();
-                Navigator.pop(sheetCtx);
-              },
             ),
-            ListTile(
-              leading: Icon(Icons.graphic_eq, color: p.accent),
-              title: const Text('打开本地听写控制台'),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const LocalAsrScreen()),
-                );
-              },
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -1038,7 +1311,8 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                 min: AudioGainSettings.minDecibels,
                 max: AudioGainSettings.maxDecibels,
                 divisions: 48,
-                label: '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
+                label:
+                    '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
                 onChanged: (v) {
                   setLocal(() => localDb = v);
                   ref.read(audioGainSettingsProvider.notifier).setDecibels(v);
@@ -1075,9 +1349,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       child: AbsorbPointer(
         child: ColoredBox(
           color: p.bg.withValues(alpha: 0.4),
-          child: Center(
-            child: CircularProgressIndicator(color: p.accent),
-          ),
+          child: Center(child: CircularProgressIndicator(color: p.accent)),
         ),
       ),
     );
@@ -1155,17 +1427,19 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
               ? null
               : () async {
                   try {
-                    final controller =
-                        ref.read(lyricControllerProvider.notifier);
+                    final controller = ref.read(
+                      lyricControllerProvider.notifier,
+                    );
                     if (isTranslated) {
                       await controller.toggleTranslation();
                       return;
                     }
-                    final confirmed =
-                        await _confirmLyricTranslationIfNeeded(context);
+                    final confirmed = await _confirmLyricTranslationIfNeeded(
+                      context,
+                    );
                     if (!confirmed) return;
-                    final savedPath =
-                        await controller.translateAndSaveCurrentLyrics();
+                    final savedPath = await controller
+                        .translateAndSaveCurrentLyrics();
                     if (context.mounted) {
                       SnackBarUtil.showInfo(
                         context,
@@ -1214,9 +1488,9 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       final work = Work.fromJson(workData);
       if (context.mounted) {
         Navigator.of(context).pop();
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => WorkDetailScreen(work: work)),
-        );
+        Navigator.of(
+          context,
+        ).push(MaterialPageRoute(builder: (_) => WorkDetailScreen(work: work)));
       }
     } catch (e) {
       if (context.mounted) {

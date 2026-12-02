@@ -97,7 +97,7 @@ jobs:
               sums.append(f'{apk_sha}  {os.path.basename(apk_path)}')
               with zipfile.ZipFile(apk_path, 'r') as zf:
                   names = set(zf.namelist())
-                  vad_entry = 'assets/asmr_tiny_crnn_v3_r18_final.onnx'
+                  vad_entry = 'assets/flutter_assets/assets/asr/asmr_tiny_crnn_v3_r18_final.onnx'
                   assert vad_entry in names, f'{flavor}: missing {vad_entry}'
                   vad_sha = hashlib.sha256(zf.read(vad_entry)).hexdigest()
                   assert vad_sha == expected_vad, f'{flavor}: VAD sha mismatch {vad_sha}'
@@ -105,7 +105,7 @@ jobs:
                   abis = {n.split('/')[1] for n in sos}
                   assert abis == {'arm64-v8a'}, f'{flavor}: unexpected ABIs {abis}'
                   base_names = {os.path.basename(n) for n in sos}
-                  for req in ('libflutter.so', 'libapp.so', 'libonnxruntime.so', 'libqwen_llama_server.so'):
+                  for req in ('libflutter.so', 'libapp.so', 'libonnxruntime.so', 'libonnxruntime4j_jni.so', 'libllama_asr_cli.so'):
                       assert req in base_names, f'{flavor}: missing {req}'
                   assert ('libQnnHtp.so' in base_names) == (flavor == 'snapdragon'), f'{flavor}: QNN mismatch'
                   assert ('libggml-hexagon.so' in base_names) == (flavor == 'snapdragon'), f'{flavor}: Hexagon mismatch'

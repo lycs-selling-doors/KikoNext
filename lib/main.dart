@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -530,7 +531,7 @@ class _KikoeruAppState extends ConsumerState<KikoeruApp>
 
         return MaterialApp(
           scaffoldMessengerKey: rootScaffoldMessengerKey,
-          title: 'Kikoeru',
+          title: 'KikoNext',
           debugShowCheckedModeBanner: false,
           localizationsDelegates: S.localizationsDelegates,
           supportedLocales: S.supportedLocales,

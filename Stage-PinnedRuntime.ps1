@@ -76,7 +76,7 @@ function Stage-OneVariant {
         $jniDir = Join-Path $PSScriptRoot 'android/app/runtime-cpu/jniLibs/arm64-v8a'
         $assetsDir = Join-Path $PSScriptRoot 'android/app/runtime-cpu/assets'
         New-Item -ItemType Directory -Force -Path $jniDir, $assetsDir | Out-Null
-        Copy-Item -LiteralPath (Join-Path $runtime 'llama-server') -Destination (Join-Path $jniDir 'libqwen_llama_server.so') -Force
+        Copy-Item -LiteralPath (Join-Path $runtime 'llama-server') -Destination (Join-Path $jniDir 'libllama_asr_cli.so') -Force
         Copy-Item -LiteralPath (Join-Path $runtime 'LICENSE') -Destination (Join-Path $assetsDir 'llama.cpp-LICENSE.txt') -Force
         $coreLibs = @(
             'libllama-server-impl.so', 'libllama-common.so', 'libmtmd.so',
@@ -96,6 +96,11 @@ function Stage-OneVariant {
         $digest, $relative = $entry -split ' ', 2
         $actual = Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $relative) -Algorithm SHA256
         if ($actual.Hash -ne $digest) { throw "Staged runtime file differs from its pinned digest: $relative" }
+    }
+    $runtimeName = if ($TargetVariant -eq 'snapdragon') { 'runtime' } else { 'runtime-cpu' }
+    $legacyLauncher = Join-Path $PSScriptRoot "android/app/$runtimeName/jniLibs/arm64-v8a/libqwen_llama_server.so"
+    if (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) {
+        Remove-Item -LiteralPath $legacyLauncher
     }
     Write-Output "Android arm64 ($TargetVariant) runtime verified: $tag (dde9de82cbb9b1050ae75c95ab9a9f955340647f)."
 }

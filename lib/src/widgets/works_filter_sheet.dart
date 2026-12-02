@@ -1,0 +1,333 @@
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../models/sort_options.dart';
+import '../providers/works_provider.dart';
+import '../utils/age_rating.dart';
+import '../utils/kiko_next_palette.dart';
+import '../utils/l10n_extensions.dart';
+import '../utils/subtitle_filter.dart';
+
+class WorksFilterSheet extends ConsumerStatefulWidget {
+  const WorksFilterSheet({super.key});
+
+  static Future<void> show(BuildContext context) {
+    final p = context.kikoPalette;
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => const WorksFilterSheet(),
+    );
+  }
+
+  static const ageLabels = {
+    AgeRatingLevel.general: '全年龄',
+    AgeRatingLevel.r15: 'R15',
+    AgeRatingLevel.r18: 'R18',
+    AgeRatingLevel.unknown: '未知分级',
+  };
+
+  @override
+  ConsumerState<WorksFilterSheet> createState() => _WorksFilterSheetState();
+}
+
+class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
+  static const _quickTags = ['掏耳', '舔耳', '低语', '双声道', '治愈', '催眠', '纯爱', 'ASMR'];
+
+  late AgeRatingLevel? _age;
+  late WorksDurationFilter _duration;
+  late Set<String> _tags;
+  late SubtitleFilterMode _subtitles;
+  late bool _localOnly;
+  late SortOrder _sort;
+  late SortDirection _direction;
+
+  @override
+  void initState() {
+    super.initState();
+    final state = ref.read(worksProvider);
+    _age = state.ageFilter;
+    _duration = state.durationFilter;
+    _tags = state.selectedQuickTags.toSet();
+    _subtitles = SubtitleFilterMode.fromValue(state.subtitleFilter);
+    _localOnly = state.localSubtitleOnly;
+    _sort = state.sortOption;
+    _direction = state.sortDirection;
+  }
+
+  void _selectSubtitles(
+    SubtitleFilterMode subtitles, {
+    bool localOnly = false,
+  }) {
+    setState(() {
+      _subtitles = subtitles;
+      _localOnly = localOnly;
+    });
+  }
+
+  void _apply() {
+    final sortEnabled = ref.read(worksProvider).displayMode == DisplayMode.all;
+    ref
+        .read(worksProvider.notifier)
+        .applyFilters(
+          ageFilter: _age,
+          clearAgeFilter: _age == null,
+          subtitleFilter: _subtitles.value,
+          localSubtitleOnly: _localOnly,
+          durationFilter: _duration,
+          quickTags: _tags,
+          sortOption: sortEnabled ? _sort : null,
+          sortDirection: sortEnabled ? _direction : null,
+        );
+    Navigator.pop(context);
+  }
+
+  void _reset() {
+    ref.read(worksProvider.notifier).resetFilters();
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.kikoPalette;
+    final sortEnabled =
+        ref.watch(worksProvider.select((state) => state.displayMode)) ==
+        DisplayMode.all;
+    final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(8),
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                  children: [
+                    Text('作品筛选', style: Theme.of(context).textTheme.titleLarge),
+                    const SizedBox(height: 16),
+                    _section(p, '分级筛选', [
+                      _chip(
+                        p,
+                        '全部',
+                        _age == null,
+                        () => setState(() => _age = null),
+                      ),
+                      for (final age in [
+                        AgeRatingLevel.general,
+                        AgeRatingLevel.r15,
+                        AgeRatingLevel.r18,
+                      ])
+                        _chip(
+                          p,
+                          WorksFilterSheet.ageLabels[age]!,
+                          _age == age,
+                          () => setState(() => _age = age),
+                        ),
+                    ]),
+                    _section(p, '字幕筛选', [
+                      _chip(
+                        p,
+                        '全部',
+                        !_localOnly && !_subtitles.isActive,
+                        () => _selectSubtitles(SubtitleFilterMode.all),
+                      ),
+                      _chip(
+                        p,
+                        '有字幕',
+                        !_localOnly && _subtitles.isActive,
+                        () =>
+                            _selectSubtitles(SubtitleFilterMode.withSubtitles),
+                      ),
+                      _chip(
+                        p,
+                        '仅本地字幕库',
+                        _localOnly,
+                        () => _selectSubtitles(
+                          SubtitleFilterMode.all,
+                          localOnly: true,
+                        ),
+                      ),
+                    ]),
+                    _section(p, '作品时长', [
+                      for (final duration in WorksDurationFilter.values)
+                        _chip(
+                          p,
+                          duration.label,
+                          _duration == duration,
+                          () => setState(() => _duration = duration),
+                        ),
+                    ]),
+                    _section(p, '快捷标签', [
+                      for (final tag in _quickTags)
+                        _chip(
+                          p,
+                          tag,
+                          _tags.any(
+                            (value) => value.toLowerCase() == tag.toLowerCase(),
+                          ),
+                          () => setState(() {
+                            final before = _tags.length;
+                            _tags.removeWhere(
+                              (value) =>
+                                  value.toLowerCase() == tag.toLowerCase(),
+                            );
+                            if (_tags.length == before) _tags.add(tag);
+                          }),
+                          multiple: true,
+                        ),
+                    ]),
+                    if (sortEnabled)
+                      _section(p, '排序方式', [
+                        for (final order in SortOrder.values)
+                          if (order != SortOrder.updatedAt)
+                            _chip(
+                              p,
+                              order.localizedLabel(context),
+                              _sort == order,
+                              () => setState(() => _sort = order),
+                            ),
+                      ])
+                    else
+                      Text(
+                        '当前榜单独占排序，其余条件仍可本地过滤',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    if (sortEnabled)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final direction in [
+                            SortDirection.desc,
+                            SortDirection.asc,
+                          ])
+                            _chip(
+                              p,
+                              direction.label,
+                              _direction == direction,
+                              () => setState(() => _direction = direction),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+              Container(
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  border: Border(top: BorderSide(color: p.border)),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: p.text,
+                          side: BorderSide(color: p.border),
+                          shape: buttonShape,
+                        ),
+                        onPressed: _reset,
+                        child: const Text('重置全部'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.accent,
+                          foregroundColor: Colors.white,
+                          shape: buttonShape,
+                          elevation: 0,
+                        ),
+                        onPressed: _apply,
+                        child: const Text('应用筛选'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(KikoNextPalette p, String title, List<Widget> chips) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(color: p.text, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, runSpacing: 4, children: chips),
+        ],
+      ),
+    );
+  }
+
+  Widget _chip(
+    KikoNextPalette p,
+    String label,
+    bool selected,
+    VoidCallback onTap, {
+    bool multiple = false,
+  }) {
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(8),
+    );
+    final side = BorderSide(color: selected ? p.accent : p.border);
+    final labelStyle = TextStyle(
+      color: selected ? p.text : p.muted,
+      fontSize: 12,
+    );
+    final selectedColor = p.accent.withValues(alpha: 0.13);
+    return multiple
+        ? FilterChip(
+            label: Text(label),
+            labelStyle: labelStyle,
+            selected: selected,
+            onSelected: (_) => onTap(),
+            showCheckmark: false,
+            shape: shape,
+            side: side,
+            backgroundColor: p.surface2,
+            selectedColor: selectedColor,
+          )
+        : ChoiceChip(
+            label: Text(label),
+            labelStyle: labelStyle,
+            selected: selected,
+            onSelected: (_) => onTap(),
+            showCheckmark: false,
+            shape: shape,
+            side: side,
+            backgroundColor: p.surface2,
+            selectedColor: selectedColor,
+          );
+  }
+}

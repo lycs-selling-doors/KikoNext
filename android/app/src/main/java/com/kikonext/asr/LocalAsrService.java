@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.util.Log;
 
 import okhttp3.Call;
 import org.json.JSONException;
@@ -217,6 +218,16 @@ public final class LocalAsrService extends Service {
             return snapshots;
         }
 
+        synchronized List<Map<String, Object>> clearFinished() {
+            if (!previous.isEmpty()) {
+                var edit = history.edit();
+                previous.keySet().forEach(edit::remove);
+                edit.apply();
+                previous.clear();
+            }
+            return get();
+        }
+
         synchronized Run next() {
             if (running != null) return null;
             for (Job job : live.values()) {
@@ -270,11 +281,18 @@ public final class LocalAsrService extends Service {
             }
         }
 
-        synchronized void stage(Job job, Runnable check, String stage, double progress) {
+        synchronized void stage(Job job, Runnable check, String stage, double progress, String details) {
             check.run();
             job.stage = stage;
             job.progress = Math.max(job.progress, progress);
+            logStage(job, details);
             publish(job, true);
+        }
+
+        private void logStage(Job job, String details) {
+            String message = job.stage + " [" + job.input.jobId() + "] " + details;
+            asr.log.add("INFO", "Local ASR", message);
+            Log.i("LocalAsr", message);
         }
 
         synchronized void backend(Job job, Runnable check, String backend) {
@@ -285,10 +303,11 @@ public final class LocalAsrService extends Service {
             }
         }
 
-        synchronized void segmented(Job job, Runnable check, List<AsmrSegmenter.SpeechSegment> clips) {
+        synchronized void segmented(Job job, Runnable check, int frames, List<AsmrSegmenter.SpeechSegment> clips) {
             check.run();
             job.clips = clips;
             job.total = clips.size();
+            logStage(job, "Processed " + frames + " frames and emitted " + job.total + " speech segments");
             publish(job, true);
         }
 
@@ -318,6 +337,9 @@ public final class LocalAsrService extends Service {
             job.vtt = paths.vtt().toAbsolutePath().toString();
             job.stage = "completed";
             job.progress = 1;
+            logStage(job, "backend=" + job.backend + ", segments=" + job.cues.size() + "/" + job.total
+                    + ", latestRtf=" + job.latest + ", averageRtf=" + job.average
+                    + ", lrc=" + job.lrc + ", vtt=" + job.vtt);
             publish(job, true);
         }
 
@@ -326,6 +348,7 @@ public final class LocalAsrService extends Service {
             job.stage = "failed";
             job.error = message;
             asr.log.add("ERROR", "Local ASR", message);
+            Log.e("LocalAsr", "failed [" + job.input.jobId() + "]");
             publish(job, true);
         }
 
@@ -454,19 +477,21 @@ public final class LocalAsrService extends Service {
         }
         if (job.decoded == null) {
             File source = "url".equals(job.input.sourceType()) ? downloadAudio(job, check) : new File(job.input.source());
-            asr.jobs.stage(job, check, "decoding_stereo", .12);
+            asr.jobs.stage(job, check, "decoding_stereo", .12, "Decoding audio to 16 kHz PCM");
             job.decoded = StereoAudioDecoder.decode(source, job.directory.resolve("stereo-16k.pcm").toFile(), check,
                     value -> asr.jobs.progress(job, check, .12 + .16 * clamp(value)));
             if ("url".equals(job.input.sourceType())) Files.deleteIfExists(source.toPath());
         }
         if (job.clips == null) {
-            asr.jobs.stage(job, check, "vad_segmenting", .28);
-            asr.jobs.segmented(job, check, segment(job, check));
+            int frames = Math.toIntExact((job.decoded.totalSamples() - 1) / StereoPcenExtractor.HOP_LENGTH + 1);
+            asr.jobs.stage(job, check, "vad_segmenting", .28, "Analyzing " + frames + " frames");
+            asr.jobs.segmented(job, check, frames, segment(job, check, frames));
         }
         if (job.completed < job.total) {
-            asr.jobs.stage(job, check, "loading_model", .36);
+            asr.jobs.stage(job, check, "loading_model", .36, "Preparing the local ASR model");
             asr.jobs.backend(job, check, asr.engine.ensureLoaded(asr.settings.get(), check));
-            asr.jobs.stage(job, check, "transcribing", .4);
+            asr.jobs.stage(job, check, "transcribing", .4,
+                    "Transcribing " + (job.total - job.completed) + " of " + job.total + " clips");
             for (int i = job.completed; i < job.total; i++) {
                 check.run();
                 if (i > 0) gap(asr.settings.get().preset().bulkGapMillis(), check);
@@ -475,7 +500,7 @@ public final class LocalAsrService extends Service {
                 transcribe(job, clip, pcm, check);
             }
         }
-        asr.jobs.stage(job, check, "writing_subtitles", .95);
+        asr.jobs.stage(job, check, "writing_subtitles", .95, "Writing LRC and WebVTT subtitles");
         var paths = SubtitleWriter.write(Path.of(job.input.directory()), job.input.baseName(), job.cues);
         asr.jobs.complete(job, paths);
     }
@@ -483,7 +508,7 @@ public final class LocalAsrService extends Service {
     private File downloadAudio(Job job, Runnable check) throws IOException {
         Path audio = job.directory.resolve("audio");
         if (Files.isRegularFile(audio)) return audio.toFile();
-        asr.jobs.stage(job, check, "downloading_audio", 0);
+        asr.jobs.stage(job, check, "downloading_audio", 0, "Downloading the source audio");
         Path part = job.directory.resolve("audio.part");
         for (int attempt = 1; ; attempt++) {
             try {
@@ -500,9 +525,8 @@ public final class LocalAsrService extends Service {
         }
     }
 
-    private List<AsmrSegmenter.SpeechSegment> segment(Job job, Runnable check) throws Exception {
+    private List<AsmrSegmenter.SpeechSegment> segment(Job job, Runnable check, int frames) throws Exception {
         var pcm = job.decoded;
-        int frames = Math.toIntExact((pcm.totalSamples() - 1) / StereoPcenExtractor.HOP_LENGTH + 1);
         var extractor = new StereoPcenExtractor();
         Path values = job.directory.resolve("vad.bin");
         try (var reader = new StereoAudioDecoder.Reader(pcm.pcmFile(), pcm.totalSamples());
@@ -552,7 +576,7 @@ public final class LocalAsrService extends Service {
             } catch (IOException failure) {
                 check.run();
                 if (job.reloadedClip || !asr.engine.needsTransportRecovery(failure)) throw failure;
-                asr.jobs.stage(job, check, "recovering", job.progress);
+                asr.jobs.stage(job, check, "recovering", job.progress, "Reloading the runtime after a transport error");
                 job.reloadedClip = true;
                 asr.engine.unloadRuntime();
                 if (watchdog != null) watchdog.resetStrikes();
@@ -569,7 +593,7 @@ public final class LocalAsrService extends Service {
                 asr.jobs.accept(job, check, clip, result, result.seconds() / duration);
                 return;
             }
-            asr.jobs.stage(job, check, "recovering", job.progress);
+            asr.jobs.stage(job, check, "recovering", job.progress, "Retrying a clip after an RTF overrun");
             asr.log.add("WARN", "RTF watchdog", decision == RtfWatchdog.Decision.RELOAD ? "Three overruns, reloading runtime"
                     : "Overrun, withholding result and retrying the clip");
             if (decision == RtfWatchdog.Decision.RELOAD) {

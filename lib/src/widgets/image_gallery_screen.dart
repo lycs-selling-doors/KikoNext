@@ -181,7 +181,7 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
       Uint8List.fromList(imageBytes),
       fileName: imageName,
       skipIfExists: false,
-      androidRelativePath: "Pictures/KikoFlu",
+      androidRelativePath: "Pictures/KikoNext",
     );
 
     if (!mounted) return;

@@ -1,17 +1,24 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Service to check for app updates from GitHub releases
 class UpdateService {
-  static const String _githubApiUrl =
-      'https://api.github.com/repos/Meteor-Sage/KikoFlu/releases/latest';
-  static const String _releasePageUrl =
-      'https://github.com/Meteor-Sage/KikoFlu/releases/latest';
+  static const String githubApiUrl =
+      'https://api.github.com/repos/lycs-selling-doors/KikoNext/releases/latest';
+  static const String releasePageUrl =
+      'https://github.com/lycs-selling-doors/KikoNext/releases/latest';
 
-  static const String _keyLastCheckedVersion = 'last_checked_version';
-  static const String _keyLastNotifiedVersion = 'last_notified_version';
-  static const String _keyLastCheckTime = 'last_check_time';
+  static const String _keyLastCheckedVersion = 'kikonext_last_checked_version';
+  static const String _keyLastNotifiedVersion =
+      'kikonext_last_notified_version';
+  static const String _keyLastCheckTime = 'kikonext_last_check_time';
+  static final _tagDecoration = RegExp(r'^v|\(.*\)$', caseSensitive: false);
+  static final _versionPattern = RegExp(
+    r'^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$',
+  );
+  static final _numericIdentifier = RegExp(r'^\d+$');
 
   final Dio _dio;
 
@@ -34,11 +41,11 @@ class UpdateService {
         if (now - lastCheckTime < 3600000) {
           final lastCheckedVersion = prefs.getString(_keyLastCheckedVersion);
           if (lastCheckedVersion != null &&
-              lastCheckedVersion != currentVersion) {
+              compareVersions(currentVersion, lastCheckedVersion) < 0) {
             return UpdateInfo(
               latestVersion: lastCheckedVersion,
               currentVersion: currentVersion,
-              releaseUrl: _releasePageUrl,
+              releaseUrl: releasePageUrl,
               hasNewVersion: true,
             );
           }
@@ -48,11 +55,9 @@ class UpdateService {
 
       // Make API request with timeout
       final response = await _dio.get(
-        _githubApiUrl,
+        githubApiUrl,
         options: Options(
-          headers: {
-            'Accept': 'application/vnd.github.v3+json',
-          },
+          headers: {'Accept': 'application/vnd.github.v3+json'},
           receiveTimeout: const Duration(seconds: 10),
           sendTimeout: const Duration(seconds: 10),
         ),
@@ -64,10 +69,7 @@ class UpdateService {
 
         // Extract version from tag_name (remove 'v' prefix and anything after '(')
         // Examples: 'v1.0.6' -> '1.0.6', 'v1.0.6(1024)' -> '1.0.6', '1.0.6' -> '1.0.6'
-        String latestVersion = tagName
-            .replaceFirst('v', '')
-            .replaceFirst(RegExp(r'\(.*\)'), '')
-            .trim();
+        final latestVersion = _normalizeTag(tagName);
 
         if (latestVersion.isEmpty) {
           return null;
@@ -77,16 +79,18 @@ class UpdateService {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_keyLastCheckedVersion, latestVersion);
         await prefs.setInt(
-            _keyLastCheckTime, DateTime.now().millisecondsSinceEpoch);
+          _keyLastCheckTime,
+          DateTime.now().millisecondsSinceEpoch,
+        );
 
         // Compare versions
         final hasNewVersion =
-            _compareVersions(currentVersion, latestVersion) < 0;
+            compareVersions(currentVersion, latestVersion) < 0;
 
         return UpdateInfo(
           latestVersion: latestVersion,
           currentVersion: currentVersion,
-          releaseUrl: _releasePageUrl,
+          releaseUrl: releasePageUrl,
           hasNewVersion: hasNewVersion,
         );
       }
@@ -114,7 +118,7 @@ class UpdateService {
       final currentVersion = packageInfo.version;
 
       // Show red dot if there's a new version and it hasn't been notified
-      return _compareVersions(currentVersion, lastCheckedVersion) < 0 &&
+      return compareVersions(currentVersion, lastCheckedVersion) < 0 &&
           lastCheckedVersion != lastNotifiedVersion;
     } catch (e) {
       return false;
@@ -134,24 +138,53 @@ class UpdateService {
     }
   }
 
-  /// Compare two version strings
-  /// Returns: -1 if v1 < v2, 0 if equal, 1 if v1 > v2
-  int _compareVersions(String v1, String v2) {
-    final parts1 = v1.split('.').map((e) => int.tryParse(e) ?? 0).toList();
-    final parts2 = v2.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+  static String _normalizeTag(String tag) =>
+      tag.trim().replaceAll(_tagDecoration, '').trim();
 
-    final maxLength =
-        parts1.length > parts2.length ? parts1.length : parts2.length;
+  @visibleForTesting
+  static int compareVersions(String v1, String v2) {
+    final first = _versionPattern.firstMatch(
+      _normalizeTag(v1).split('+').first,
+    );
+    final second = _versionPattern.firstMatch(
+      _normalizeTag(v2).split('+').first,
+    );
+    if (first == null || second == null) return 0;
 
-    for (int i = 0; i < maxLength; i++) {
-      final p1 = i < parts1.length ? parts1[i] : 0;
-      final p2 = i < parts2.length ? parts2[i] : 0;
-
-      if (p1 < p2) return -1;
-      if (p1 > p2) return 1;
+    final leftCore = first[1]!.split('.').map(BigInt.parse).toList();
+    final rightCore = second[1]!.split('.').map(BigInt.parse).toList();
+    for (var i = 0; i < leftCore.length || i < rightCore.length; i++) {
+      final left = i < leftCore.length ? leftCore[i] : BigInt.zero;
+      final right = i < rightCore.length ? rightCore[i] : BigInt.zero;
+      final comparison = left.compareTo(right);
+      if (comparison != 0) return comparison.sign;
     }
 
-    return 0;
+    final leftPre = first[2]?.split('.');
+    final rightPre = second[2]?.split('.');
+    if (leftPre == null) return rightPre == null ? 0 : 1;
+    if (rightPre == null) return -1;
+
+    for (var i = 0; i < leftPre.length && i < rightPre.length; i++) {
+      final left = leftPre[i];
+      final right = rightPre[i];
+      if (left == right) continue;
+      final leftNumber = _numericIdentifier.hasMatch(left)
+          ? BigInt.parse(left)
+          : null;
+      final rightNumber = _numericIdentifier.hasMatch(right)
+          ? BigInt.parse(right)
+          : null;
+      if (leftNumber != null && rightNumber != null) {
+        final comparison = leftNumber.compareTo(rightNumber);
+        if (comparison != 0) return comparison.sign;
+        continue;
+      }
+      if (leftNumber != null) return -1;
+      if (rightNumber != null) return 1;
+      return left.compareTo(right).sign;
+    }
+    return (leftPre.length - rightPre.length).sign;
   }
 
   /// Clear all update check data

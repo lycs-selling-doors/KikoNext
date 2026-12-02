@@ -72,6 +72,12 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- Load ONNX Runtime on demand for VAD. Eager telemetry initialization
+             crashes under ARM64 translation on x86_64 Android emulators. -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            tools:node="remove" />
+
         <service
             android:name="com.kikonext.asr.LocalAsrService"
             android:foregroundServiceType="dataSync"

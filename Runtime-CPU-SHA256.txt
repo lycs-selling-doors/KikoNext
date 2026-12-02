@@ -12,4 +12,4 @@ efef665da492898e59fb999756d91596981a2f419de89bd8420e2a42d5d1d6d6 android/app/run
 aca09e74af9476a0aaadf515a892a2f7fd9b5e0cd2f3df16c1c482ae49b4e215 android/app/runtime-cpu/jniLibs/arm64-v8a/libllama-common.so
 e6b6c9e694a92c5289c413c5a5b8e92171feea0cdf2ea9c1a39be64b301d208f android/app/runtime-cpu/jniLibs/arm64-v8a/libllama-server-impl.so
 4108e01a417db60582db1d99dff218c0c30b68ec5b533d64fd43bd2c5d32488a android/app/runtime-cpu/jniLibs/arm64-v8a/libmtmd.so
-db82377125f69e87c06b402bba1af072e2a4c4cc9945946e4d6378cc213a84d7 android/app/runtime-cpu/jniLibs/arm64-v8a/libqwen_llama_server.so
+db82377125f69e87c06b402bba1af072e2a4c4cc9945946e4d6378cc213a84d7 android/app/runtime-cpu/jniLibs/arm64-v8a/libllama_asr_cli.so

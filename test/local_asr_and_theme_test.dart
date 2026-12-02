@@ -3,16 +3,42 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikoeru_flutter/l10n/app_localizations.dart';
 import 'package:kikoeru_flutter/src/models/local_asr_models.dart';
+import 'package:kikoeru_flutter/src/providers/auth_provider.dart';
 import 'package:kikoeru_flutter/src/providers/local_asr_provider.dart';
 import 'package:kikoeru_flutter/src/providers/theme_provider.dart';
 import 'package:kikoeru_flutter/src/screens/local_asr_screen.dart';
-import 'package:kikoeru_flutter/src/screens/more_screen.dart';
+import 'package:kikoeru_flutter/src/screens/works_screen.dart';
+import 'package:kikoeru_flutter/src/services/kikoeru_api_service.dart'
+    hide kikoeruApiServiceProvider;
 import 'package:kikoeru_flutter/src/services/local_asr_service.dart';
 import 'package:kikoeru_flutter/src/utils/theme.dart';
+import 'package:kikoeru_flutter/src/widgets/kiko_next_brand.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Widget _wrapWithApp(Widget child, {ThemeData? theme}) {
+class _FakeApiService extends KikoeruApiService {
+  @override
+  Future<Map<String, dynamic>> getWorks({
+    int page = 1,
+    int pageSize = 40,
+    String? order,
+    String? sort,
+    int? subtitle,
+    int? seed,
+  }) async {
+    return {
+      'works': const <dynamic>[],
+      'pagination': {'totalCount': 0, 'currentPage': 1, 'pageSize': pageSize},
+    };
+  }
+}
+
+Widget _wrapWithApp(
+  Widget child, {
+  ThemeData? theme,
+  List<Override> overrides = const [],
+}) {
   return ProviderScope(
+    overrides: overrides,
     child: MaterialApp(
       locale: const Locale('zh'),
       localizationsDelegates: S.localizationsDelegates,
@@ -37,8 +63,10 @@ void main() {
 
       expect(dark.extension<KikoNextPalette>(), KikoNextPalette.dark);
       expect(light.extension<KikoNextPalette>(), KikoNextPalette.light);
-      expect(dark.scaffoldBackgroundColor, KikoNextPalette.dark.bg);
-      expect(light.scaffoldBackgroundColor, KikoNextPalette.light.bg);
+      expect(dark.scaffoldBackgroundColor, const Color(0xFF111113));
+      expect(light.scaffoldBackgroundColor, const Color(0xFFF7F6F2));
+      expect(KikoNextPalette.dark.accent, const Color(0xFF7C6CF6));
+      expect(KikoNextPalette.light.accent, const Color(0xFF5B4CE2));
       expect(dark.appBarTheme.elevation, 0);
       expect(dark.cardTheme.elevation, 0);
       expect(light.appBarTheme.elevation, 0);
@@ -219,27 +247,38 @@ void main() {
   });
 
   group('KikoNext screens smoke tests', () {
-    testWidgets('LocalAsrScreen renders three flat tabs cleanly',
+    testWidgets('LocalAsrScreen renders studio header and three tabs cleanly',
         (tester) async {
-      await tester.pumpWidget(_wrapWithApp(const LocalAsrScreen()));
+      await tester.pumpWidget(
+        _wrapWithApp(const LocalAsrScreen(showBackButton: false)),
+      );
       await tester.pumpAndSettle();
 
+      expect(find.byType(KikoNextLogoMark), findsOneWidget);
       expect(find.text('本地听写'), findsOneWidget);
       expect(find.text('转写队列'), findsOneWidget);
       expect(find.text('模型与引擎'), findsOneWidget);
       expect(find.text('运行日志'), findsOneWidget);
     });
 
-    testWidgets('MoreScreen renders KikoNext identity card and core menu items',
+    testWidgets('WorksScreen renders original KikoNext header and underlined tabs',
         (tester) async {
-      await tester.pumpWidget(_wrapWithApp(const MoreScreen()));
+      await tester.pumpWidget(
+        _wrapWithApp(
+          const WorksScreen(),
+          overrides: [
+            kikoeruApiServiceProvider.overrideWithValue(_FakeApiService()),
+          ],
+        ),
+      );
       await tester.pumpAndSettle();
 
-      expect(find.text('更多'), findsOneWidget);
+      expect(find.byType(KikoNextLogoMark), findsOneWidget);
       expect(find.text('KikoNext'), findsOneWidget);
-      expect(find.text('随心听'), findsOneWidget);
-      expect(find.text('本地听写'), findsOneWidget);
-      expect(find.text('设置'), findsOneWidget);
+      expect(find.byTooltip('随心听'), findsOneWidget);
+      expect(find.text('全部'), findsOneWidget);
+      expect(find.text('热门'), findsOneWidget);
+      expect(find.text('推荐'), findsOneWidget);
     });
   });
 }

@@ -59,6 +59,7 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 "resumeJob" -> result.success(asr.jobs.resume(jobId(args)))
                 "cancelJob" -> result.success(asr.jobs.cancel(jobId(args)))
                 "getJobs" -> result.success(asr.jobs.get())
+                "clearFinishedJobs" -> result.success(asr.jobs.clearFinished())
                 "unloadRuntime" -> {
                     asr.engine.cancelActiveRequest()
                     runCommand(result) {

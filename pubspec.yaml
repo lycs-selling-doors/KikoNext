@@ -108,6 +108,7 @@ flutter:
   uses-material-design: true
 
   assets:
+    - assets/asr/asmr_tiny_crnn_v3_r18_final.onnx
     - assets/icons/
     - LICENSE
 

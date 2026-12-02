@@ -10,6 +10,7 @@ import 'auth_provider.dart';
 import 'settings_provider.dart';
 import '../models/sort_options.dart';
 import 'subtitle_library_provider.dart';
+import '../utils/age_rating.dart';
 import '../utils/subtitle_filter.dart';
 import '../utils/paged_collection.dart';
 import '../utils/persistent_enum_preference.dart';
@@ -34,6 +35,28 @@ enum LayoutType {
   bigGrid // 大网格布局 (2列)
 }
 
+enum WorksDurationFilter {
+  all('不限时长'),
+  under30m('30分钟内'),
+  between30And90m('30–90分钟'),
+  over90m('90分钟以上');
+
+  const WorksDurationFilter(this.label);
+
+  final String label;
+
+  bool matches(int? durationSeconds) => switch (this) {
+        all => true,
+        under30m => durationSeconds != null &&
+            durationSeconds > 0 &&
+            durationSeconds < 1800,
+        between30And90m => durationSeconds != null &&
+            durationSeconds >= 1800 &&
+            durationSeconds <= 5400,
+        over90m => durationSeconds != null && durationSeconds > 5400,
+      };
+}
+
 class WorksModeSnapshot extends Equatable {
   static const _noValue = Object();
 
@@ -48,6 +71,7 @@ class WorksModeSnapshot extends Equatable {
   final int totalCount;
   final bool hasMore;
   final bool isLastPage;
+  final int? loadedPageSize;
 
   const WorksModeSnapshot({
     this.works = const [],
@@ -61,6 +85,7 @@ class WorksModeSnapshot extends Equatable {
     this.totalCount = 0,
     this.hasMore = true,
     this.isLastPage = false,
+    this.loadedPageSize,
   });
 
   WorksModeSnapshot copyWith({
@@ -75,6 +100,7 @@ class WorksModeSnapshot extends Equatable {
     int? totalCount,
     bool? hasMore,
     bool? isLastPage,
+    int? loadedPageSize,
   }) {
     return WorksModeSnapshot(
       works: works ?? this.works,
@@ -90,6 +116,7 @@ class WorksModeSnapshot extends Equatable {
       totalCount: totalCount ?? this.totalCount,
       hasMore: hasMore ?? this.hasMore,
       isLastPage: isLastPage ?? this.isLastPage,
+      loadedPageSize: loadedPageSize ?? this.loadedPageSize,
     );
   }
 
@@ -106,23 +133,36 @@ class WorksModeSnapshot extends Equatable {
         totalCount,
         hasMore,
         isLastPage,
+        loadedPageSize,
       ];
 }
 
 // Works state
 class WorksState extends Equatable {
+  static const _noValue = Object();
+
   final LayoutType layoutType;
   final SortOrder sortOption;
   final SortDirection sortDirection;
   final DisplayMode displayMode;
   final int subtitleFilter; // 0: 全部, 1: 有字幕
+  final AgeRatingLevel? ageFilter;
+  final WorksDurationFilter durationFilter;
+  final Set<String> selectedQuickTags;
+  final bool localSubtitleOnly;
   final int basePageSize; // 用户设置的基础分页大小
   final Map<DisplayMode, WorksModeSnapshot> modeStates;
 
-  // 实际使用的分页大小（字幕筛选时翻倍）
-  int get pageSize => SubtitleFilterMode.fromValue(subtitleFilter).isActive
-      ? basePageSize * 2
-      : basePageSize;
+  int get activeFilterCount =>
+      (subtitleFilter != 0 ? 1 : 0) +
+      (localSubtitleOnly ? 1 : 0) +
+      (ageFilter != null ? 1 : 0) +
+      (durationFilter != WorksDurationFilter.all ? 1 : 0) +
+      selectedQuickTags.length;
+
+  bool get hasActiveFilters => activeFilterCount > 0;
+
+  int get pageSize => hasActiveFilters ? basePageSize * 2 : basePageSize;
 
   WorksState({
     this.layoutType = LayoutType.bigGrid, // 默认大网格布局
@@ -130,9 +170,14 @@ class WorksState extends Equatable {
     this.sortDirection = SortDirection.desc,
     this.displayMode = DisplayMode.all, // 默认显示全部作品
     this.subtitleFilter = 0, // 默认显示全部
+    this.ageFilter,
+    this.durationFilter = WorksDurationFilter.all,
+    Set<String> selectedQuickTags = const {},
+    this.localSubtitleOnly = false,
     this.basePageSize = 40, // 全部模式每页40条
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
-  }) : modeStates = modeStates ?? _createInitialModeStates();
+  })  : selectedQuickTags = Set.unmodifiable(selectedQuickTags),
+        modeStates = modeStates ?? _createInitialModeStates();
 
   WorksState copyWith({
     LayoutType? layoutType,
@@ -140,6 +185,10 @@ class WorksState extends Equatable {
     SortDirection? sortDirection,
     DisplayMode? displayMode,
     int? subtitleFilter,
+    Object? ageFilter = _noValue,
+    WorksDurationFilter? durationFilter,
+    Set<String>? selectedQuickTags,
+    bool? localSubtitleOnly,
     int? basePageSize,
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
   }) {
@@ -149,6 +198,12 @@ class WorksState extends Equatable {
       sortDirection: sortDirection ?? this.sortDirection,
       displayMode: displayMode ?? this.displayMode,
       subtitleFilter: subtitleFilter ?? this.subtitleFilter,
+      ageFilter: identical(ageFilter, _noValue)
+          ? this.ageFilter
+          : ageFilter as AgeRatingLevel?,
+      durationFilter: durationFilter ?? this.durationFilter,
+      selectedQuickTags: selectedQuickTags ?? this.selectedQuickTags,
+      localSubtitleOnly: localSubtitleOnly ?? this.localSubtitleOnly,
       basePageSize: basePageSize ?? this.basePageSize,
       modeStates: modeStates ?? this.modeStates,
     );
@@ -182,6 +237,10 @@ class WorksState extends Equatable {
         sortDirection,
         displayMode,
         subtitleFilter,
+        ageFilter,
+        durationFilter,
+        selectedQuickTags,
+        localSubtitleOnly,
         basePageSize,
         modeStates,
       ];
@@ -290,7 +349,10 @@ class WorksNotifier extends StateNotifier<WorksState> {
     try {
       Map<String, dynamic> response;
 
-      final pageSize = state.pageSize;
+      // Appended pages must keep the same server offsets after a local filter change.
+      final pageSize = shouldAppend
+          ? modeState.loadedPageSize ?? state.pageSize
+          : state.pageSize;
       final sortOption = state.sortOption;
       final sortDirection = state.sortDirection;
 
@@ -381,6 +443,7 @@ class WorksNotifier extends StateNotifier<WorksState> {
           totalCount: totalCount,
           hasMore: hasMore,
           isLastPage: isLastPage,
+          loadedPageSize: pageSize,
           error: null,
           loadMoreError: null,
         ),
@@ -447,19 +510,10 @@ class WorksNotifier extends StateNotifier<WorksState> {
     await loadWorks(targetPage: state.currentPage - 1);
   }
 
-  void setSortOption(SortOrder option) {
-    if (state.sortOption != option) {
-      state = state.copyWith(sortOption: option);
-      refresh(resetPage: true);
-    }
-  }
+  void setSortOption(SortOrder option) => applyFilters(sortOption: option);
 
-  void setSortDirection(SortDirection direction) {
-    if (state.sortDirection != direction) {
-      state = state.copyWith(sortDirection: direction);
-      refresh(resetPage: true);
-    }
-  }
+  void setSortDirection(SortDirection direction) =>
+      applyFilters(sortDirection: direction);
 
   void toggleSortDirection() {
     final newDirection = state.sortDirection == SortDirection.asc
@@ -512,27 +566,86 @@ class WorksNotifier extends StateNotifier<WorksState> {
   bool get isSubtitleFilterActive =>
       SubtitleFilterMode.fromValue(state.subtitleFilter).isActive;
 
+  bool get isLocalSubtitleOnlyActive => state.localSubtitleOnly;
+
   // Cycle subtitle filter: all -> with subtitles -> all
   void toggleSubtitleFilter() {
-    final currentPage = state.currentPage;
-    final oldFilterMode = SubtitleFilterMode.fromValue(state.subtitleFilter);
-    final newFilterMode = oldFilterMode.next;
-    final newFilter = newFilterMode.value;
-
-    int newPage;
-    if (oldFilterMode == SubtitleFilterMode.all && newFilterMode.isActive) {
-      newPage = ((currentPage + 1) / 2).ceil();
-    } else if (oldFilterMode.isActive &&
-        newFilterMode == SubtitleFilterMode.all) {
-      newPage = (currentPage * 2) - 1;
-    } else {
-      newPage = currentPage;
-    }
-    newPage = newPage.clamp(1, 9999);
-
-    state = state.copyWith(subtitleFilter: newFilter);
-    loadWorks(targetPage: newPage, supersede: true);
+    final previous = state;
+    final mode = SubtitleFilterMode.fromValue(previous.subtitleFilter);
+    state = previous.copyWith(subtitleFilter: mode.next.value);
+    reapplyFilters();
+    final loadedPageSize =
+        _getModeState(state.displayMode).loadedPageSize ?? previous.pageSize;
+    final currentOffset = (previous.currentPage - 1) * loadedPageSize;
+    final newPage = state.displayMode == DisplayMode.all
+        ? (currentOffset ~/ state.pageSize + 1).clamp(1, 9999)
+        : 1;
+    unawaited(loadWorks(targetPage: newPage, supersede: true));
   }
+
+  void setAgeFilter(AgeRatingLevel? level) =>
+      applyFilters(ageFilter: level, clearAgeFilter: level == null);
+
+  void setDurationFilter(WorksDurationFilter filter) =>
+      applyFilters(durationFilter: filter);
+
+  void toggleQuickTag(String tag) {
+    final normalized = tag.trim().toLowerCase();
+    if (normalized.isEmpty) return;
+    final tags = state.selectedQuickTags.toSet();
+    final wasSelected = tags.any((item) => item.toLowerCase() == normalized);
+    if (wasSelected) {
+      tags.removeWhere((item) => item.toLowerCase() == normalized);
+    } else {
+      tags.add(tag.trim());
+    }
+    applyFilters(quickTags: tags);
+  }
+
+  void setLocalSubtitleOnly(bool value) =>
+      applyFilters(localSubtitleOnly: value);
+
+  void applyFilters({
+    AgeRatingLevel? ageFilter,
+    bool clearAgeFilter = false,
+    WorksDurationFilter? durationFilter,
+    Set<String>? quickTags,
+    int? subtitleFilter,
+    bool? localSubtitleOnly,
+    SortOrder? sortOption,
+    SortDirection? sortDirection,
+  }) {
+    final previous = state;
+    final next = previous.copyWith(
+      ageFilter: clearAgeFilter ? null : ageFilter ?? previous.ageFilter,
+      durationFilter: durationFilter,
+      selectedQuickTags: quickTags
+          ?.map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty)
+          .toSet(),
+      subtitleFilter: subtitleFilter,
+      localSubtitleOnly: localSubtitleOnly,
+      sortOption: sortOption,
+      sortDirection: sortDirection,
+    );
+    if (next == previous) return;
+
+    state = next;
+    reapplyFilters();
+    if (next.sortOption != previous.sortOption ||
+        next.sortDirection != previous.sortDirection ||
+        next.subtitleFilter != previous.subtitleFilter) {
+      unawaited(refresh(resetPage: true));
+    }
+  }
+
+  void resetFilters() => applyFilters(
+        clearAgeFilter: true,
+        durationFilter: WorksDurationFilter.all,
+        quickTags: const {},
+        subtitleFilter: SubtitleFilterMode.all.value,
+        localSubtitleOnly: false,
+      );
 
   void reapplyFilters() {
     final blockedItems = _ref.read(blockedItemsProvider);
@@ -547,6 +660,11 @@ class WorksNotifier extends StateNotifier<WorksState> {
     // 获取本地字幕库的作品ID
     final localSubtitleIds = _ref.read(subtitleLibraryProvider);
     final subtitleFilter = state.subtitleFilter;
+    final ageFilter = state.ageFilter;
+    final durationFilter = state.durationFilter;
+    final localSubtitleOnly = state.localSubtitleOnly;
+    final quickTags =
+        state.selectedQuickTags.map((tag) => tag.toLowerCase()).toList();
 
     final subtitleFilteredWorks = filterWorksBySubtitleMode(
       works,
@@ -555,6 +673,21 @@ class WorksNotifier extends StateNotifier<WorksState> {
     );
 
     return subtitleFilteredWorks.where((work) {
+      if (localSubtitleOnly && !localSubtitleIds.contains(work.id)) return false;
+      if (ageFilter != null && AgeRatingFormatter.level(work.age) != ageFilter) {
+        return false;
+      }
+      if (!durationFilter.matches(work.duration)) return false;
+      if (quickTags.isNotEmpty) {
+        final title = work.title.toLowerCase();
+        final tagNames =
+            work.tags?.map((tag) => tag.name.toLowerCase()).toList();
+        if (!quickTags.every((query) =>
+            title.contains(query) ||
+            (tagNames?.any((name) => name.contains(query)) ?? false))) {
+          return false;
+        }
+      }
       // Check tags
       if (work.tags != null) {
         for (final tag in work.tags!) {
@@ -598,8 +731,10 @@ final worksProvider = StateNotifierProvider<WorksNotifier, WorksState>((ref) {
 
   ref.listen(defaultSortProvider, (previous, next) {
     if (previous != next) {
-      notifier.setSortOption(next.order);
-      notifier.setSortDirection(next.direction);
+      notifier.applyFilters(
+        sortOption: next.order,
+        sortDirection: next.direction,
+      );
     }
   });
 
@@ -623,7 +758,8 @@ final worksProvider = StateNotifierProvider<WorksNotifier, WorksState>((ref) {
 
   // 监听本地字幕库变化，当字幕筛选开启时重新过滤
   ref.listen(subtitleLibraryProvider, (previous, next) {
-    if (previous != next && notifier.isSubtitleFilterActive) {
+    if (previous != next &&
+        (notifier.isSubtitleFilterActive || notifier.isLocalSubtitleOnlyActive)) {
       notifier.reapplyFilters();
     }
   });

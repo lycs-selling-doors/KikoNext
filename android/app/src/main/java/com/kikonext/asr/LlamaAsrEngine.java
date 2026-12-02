@@ -1,6 +1,7 @@
 package com.kikonext.asr;
 
 import android.content.Context;
+import android.util.Log;
 
 import com.meteor.kikoeruflutter.BuildConfig;
 
@@ -161,7 +162,7 @@ final class LlamaAsrEngine {
     private Session start(String backend, AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
         long startedNs = System.nanoTime();
         var nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
-        var executable = new File(nativeDir, "libqwen_llama_server.so");
+        var executable = new File(nativeDir, "libllama_asr_cli.so");
         if (!executable.canExecute()) throw new IOException("This build is missing the executable ARM64 runtime");
         Path htp = stageHtpAssets();
         boolean cpu = "CPU".equals(backend);
@@ -209,7 +210,11 @@ final class LlamaAsrEngine {
             if (!cpu && current.layers.offloaded() == 0) throw new IOException("HTP0 did not report offloaded layers");
             current.loadMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
             current.ready = true;
-            if (!cpu) markHtp(true, offloadMessage(current.layers));
+            if (!cpu) {
+                String message = offloadMessage(current.layers);
+                markHtp(true, message);
+                Log.i("LocalAsr", message);
+            }
             publish();
             success = true;
             return current;

@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -568,6 +569,9 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: PrivacyBlurCover(
+                      key: ValueKey(widget.work.id),
+                      ageRating: widget.work.age,
+                      allowTapReveal: true,
                       borderRadius: BorderRadius.circular(14),
                       child: _showHDImage && _hdImageProvider != null
                           ? Image(
@@ -698,57 +702,66 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
             onRetry: _loadWorkDetail,
           ),
 
-          // 2x2 Flat Action Grid (Screenshot 3)
+          // Horizontal Primary Action Ribbon (original KikoNext Studio style)
           Row(
             children: [
               Expanded(
-                child: _actionTile(
-                  p,
-                  icon: _currentProgress != null
-                      ? Icons.favorite
-                      : Icons.favorite_border,
-                  iconColor: _currentProgress != null ? p.red : p.text,
-                  label: _currentProgress != null ? '已收藏' : '收藏',
-                  onTap: _showProgressDialog,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _actionTile(
-                  p,
-                  icon: Icons.translate,
-                  iconColor: _showTranslation ? p.accent : p.text,
-                  label: _isTranslating ? '翻译中...' : '翻译',
-                  onTap: _translateTitle,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _actionTile(
-                  p,
-                  icon: Icons.playlist_add,
-                  iconColor: p.text,
-                  label: '添加至歌单',
-                  onTap: () => AddToPlaylistDialog.show(
-                    context: context,
-                    workId: work.id,
-                    workTitle: work.title,
+                flex: 3,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                        _currentProgress != null ? p.surface2 : p.accent,
+                    foregroundColor:
+                        _currentProgress != null ? p.text : Colors.white,
+                    elevation: 0,
+                    minimumSize: const Size.fromHeight(44),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: BorderSide(
+                        color: _currentProgress != null ? p.border : p.accent,
+                      ),
+                    ),
+                  ),
+                  onPressed: _showProgressDialog,
+                  icon: Icon(
+                    _currentProgress != null
+                        ? Icons.bookmark_added
+                        : Icons.bookmark_add_outlined,
+                    size: 18,
+                    color: _currentProgress != null ? p.accent : Colors.white,
+                  ),
+                  label: Text(
+                    _currentProgress != null ? '已标记收听' : '收藏 / 标记',
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _actionTile(
-                  p,
-                  icon: Icons.download_outlined,
-                  iconColor: p.text,
-                  label: '下载选中项目',
-                  onTap: _showFileSelectionDialog,
+              const SizedBox(width: 8),
+              _ribbonIconButton(
+                p,
+                tooltip: _isTranslating ? '翻译中...' : '翻译标题',
+                icon: Icons.translate,
+                active: _showTranslation,
+                onTap: _translateTitle,
+              ),
+              const SizedBox(width: 8),
+              _ribbonIconButton(
+                p,
+                tooltip: '添加至歌单',
+                icon: Icons.playlist_add,
+                onTap: () => AddToPlaylistDialog.show(
+                  context: context,
+                  workId: work.id,
+                  workTitle: work.title,
                 ),
+              ),
+              const SizedBox(width: 8),
+              _ribbonIconButton(
+                p,
+                tooltip: '下载选中项目',
+                icon: Icons.download_outlined,
+                onTap: _showFileSelectionDialog,
               ),
             ],
           ),
@@ -799,37 +812,34 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
     );
   }
 
-  Widget _actionTile(
+  Widget _ribbonIconButton(
     KikoNextPalette p, {
+    required String tooltip,
     required IconData icon,
-    required Color iconColor,
-    required String label,
     required VoidCallback onTap,
+    bool active = false,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: 44,
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: p.border, width: 1),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 18, color: iconColor),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                color: p.text,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: active ? p.accent.withValues(alpha: 0.14) : p.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: active ? p.accent : p.border,
+              width: 1,
             ),
-          ],
+          ),
+          child: Icon(
+            icon,
+            size: 19,
+            color: active ? p.accent : p.text,
+          ),
         ),
       ),
     );

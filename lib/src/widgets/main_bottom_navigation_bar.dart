@@ -52,18 +52,96 @@ class MainBottomNavigationBar extends StatelessWidget {
             color: p.tabbar,
             border: Border(top: BorderSide(color: p.border, width: 1)),
           ),
-          child: NavigationBar(
-            height: navigationBarHeight,
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            indicatorColor: Colors.transparent,
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            selectedIndex: selectedIndex,
-            onDestinationSelected: onDestinationSelected,
-            destinations: destinations,
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: navigationBarHeight,
+              child: Row(
+                children: [
+                  for (var i = 0; i < destinations.length; i++)
+                    Expanded(
+                      child: _StudioNavTab(
+                        destination: destinations[i],
+                        selected: i == selectedIndex,
+                        palette: p,
+                        onTap: () => onDestinationSelected(i),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _StudioNavTab extends StatelessWidget {
+  const _StudioNavTab({
+    required this.destination,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final NavigationDestination destination;
+  final bool selected;
+  final KikoNextPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? palette.accent : palette.dim;
+    final iconWidget = selected
+        ? (destination.selectedIcon ?? destination.icon)
+        : destination.icon;
+
+    return InkWell(
+      onTap: onTap,
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
+      child: Semantics(
+        selected: selected,
+        label: destination.label,
+        button: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOut,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? palette.accent.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: IconTheme(
+                  data: IconThemeData(size: 20, color: color),
+                  child: iconWidget,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                destination.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: color,
+                  height: 1.1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -89,28 +167,28 @@ class _LiquidGlassBottomNavigation extends StatelessWidget {
 
   static const _items = [
     (
-      icon: Icons.home_outlined,
-      selectedIcon: Icons.home,
-      sfSymbol: 'house',
-      selectedSfSymbol: 'house.fill',
+      icon: Icons.explore_outlined,
+      selectedIcon: Icons.explore,
+      sfSymbol: 'sparkles',
+      selectedSfSymbol: 'sparkles',
     ),
     (
-      icon: Icons.search_outlined,
-      selectedIcon: Icons.search,
-      sfSymbol: 'magnifyingglass',
-      selectedSfSymbol: 'magnifyingglass',
+      icon: Icons.graphic_eq_outlined,
+      selectedIcon: Icons.graphic_eq,
+      sfSymbol: 'waveform',
+      selectedSfSymbol: 'waveform',
     ),
     (
-      icon: Icons.favorite_border,
-      selectedIcon: Icons.favorite,
-      sfSymbol: 'heart',
-      selectedSfSymbol: 'heart.fill',
+      icon: Icons.library_music_outlined,
+      selectedIcon: Icons.library_music,
+      sfSymbol: 'music.note.list',
+      selectedSfSymbol: 'music.note.list',
     ),
     (
-      icon: Icons.settings_outlined,
-      selectedIcon: Icons.settings,
-      sfSymbol: 'gearshape',
-      selectedSfSymbol: 'gearshape.fill',
+      icon: Icons.tune_outlined,
+      selectedIcon: Icons.tune,
+      sfSymbol: 'slider.horizontal.3',
+      selectedSfSymbol: 'slider.horizontal.3',
     ),
   ];
 

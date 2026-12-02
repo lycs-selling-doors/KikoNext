@@ -153,6 +153,18 @@ class LyricController extends StateNotifier<LyricState> {
 
   LyricController(this.ref) : super(LyricState());
 
+  void applyPolishedLyrics(
+    List<LyricLine> polishedLines, {
+    String? savedFilePath,
+  }) {
+    _beginLoadRequest();
+    state = LyricState(
+      lyrics: polishedLines,
+      lyricUrl: savedFilePath ?? state.lyricUrl,
+      timelineOffset: state.timelineOffset,
+    );
+  }
+
   int _beginLoadRequest() {
     _translationRequestId++;
     return ++_loadRequestId;

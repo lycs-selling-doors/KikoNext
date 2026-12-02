@@ -10,8 +10,9 @@ import '../widgets/main_bottom_navigation_bar.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/liquid_glass_layout.dart';
 import 'works_screen.dart';
+import 'local_asr_screen.dart';
 import 'my_screen.dart';
-import 'more_screen.dart';
+import 'settings_screen.dart';
 import '../providers/settings_provider.dart';
 
 class MainScreen extends ConsumerStatefulWidget {
@@ -35,8 +36,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     super.initState();
     _screens = const [
       WorksScreen(key: PageStorageKey('works_screen')),
+      LocalAsrScreen(
+        key: PageStorageKey('local_asr_screen'),
+        showBackButton: false,
+      ),
       MyScreen(key: PageStorageKey('my_screen')),
-      MoreScreen(key: PageStorageKey('more_screen')),
+      SettingsScreen(key: PageStorageKey('settings_screen')),
     ];
   }
 
@@ -50,26 +55,31 @@ class _MainScreenState extends ConsumerState<MainScreen> {
       BuildContext context, bool showUpdateBadge) {
     final s = S.of(context);
     return [
-      NavigationDestination(
-        icon: const Icon(Icons.home_outlined),
-        selectedIcon: const Icon(Icons.home),
-        label: s.navHome,
+      const NavigationDestination(
+        icon: Icon(Icons.explore_outlined),
+        selectedIcon: Icon(Icons.explore),
+        label: '发现',
       ),
       const NavigationDestination(
-        icon: Icon(Icons.favorite_border),
-        selectedIcon: Icon(Icons.favorite),
-        label: '收藏',
+        icon: Icon(Icons.graphic_eq_outlined),
+        selectedIcon: Icon(Icons.graphic_eq),
+        label: '听写',
+      ),
+      const NavigationDestination(
+        icon: Icon(Icons.library_music_outlined),
+        selectedIcon: Icon(Icons.library_music),
+        label: '片库',
       ),
       NavigationDestination(
         icon: Badge(
           isLabelVisible: showUpdateBadge,
-          child: const Icon(Icons.more_horiz),
+          child: const Icon(Icons.tune_outlined),
         ),
         selectedIcon: Badge(
           isLabelVisible: showUpdateBadge,
-          child: const Icon(Icons.more_horiz),
+          child: const Icon(Icons.tune),
         ),
-        label: '更多',
+        label: s.navSettings,
       ),
     ];
   }

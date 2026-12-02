@@ -335,6 +335,17 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
   Future<void> resumeJob(String jobId) => _service.resumeJob(jobId);
   Future<void> cancelJob(String jobId) => _service.cancelJob(jobId);
 
+  Future<void> clearFinishedJobs() async {
+    try {
+      final remaining = await _service.clearFinishedJobs();
+      if (mounted) {
+        state = state.copyWith(jobs: remaining, clearError: true);
+      }
+    } catch (e) {
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
+    }
+  }
+
   Future<LocalAsrJob> enqueueTrack({
     required AudioTrack track,
     Work? work,

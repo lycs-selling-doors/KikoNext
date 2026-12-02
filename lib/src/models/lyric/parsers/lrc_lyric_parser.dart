@@ -11,6 +11,8 @@ class LrcLyricParser {
   static final RegExp timestampPattern = RegExp(
     r'\[(\d+):(\d{1,2})(?:[.,](\d+))?\]',
   );
+  static const escapedTextMarker = '[kn:escaped-text]';
+  static final _textEscape = RegExp(r'\\([\\n])');
 
   static bool matches(String content) {
     return content.contains(formatPattern);
@@ -19,6 +21,7 @@ class LrcLyricParser {
   static List<LyricLine> parse(String content) {
     final lines = content.split('\n');
     final List<LyricLine> lyrics = [];
+    final hasEscapedText = lines.first.trim() == escapedTextMarker;
 
     for (final line in lines) {
       final trimmedLine = line.trim();
@@ -28,7 +31,9 @@ class LrcLyricParser {
         continue;
       }
 
-      final timeMatches = timestampPattern.allMatches(trimmedLine);
+      final timeMatches = hasEscapedText
+          ? timestampPattern.allMatches(trimmedLine).take(1)
+          : timestampPattern.allMatches(trimmedLine);
 
       if (timeMatches.isEmpty) continue;
 
@@ -47,7 +52,15 @@ class LrcLyricParser {
         );
       }
 
-      final text = trimmedLine.replaceAll(timestampPattern, '').trim();
+      final text = hasEscapedText
+          ? trimmedLine
+                .substring(timeMatches.first.end)
+                .trim()
+                .replaceAllMapped(
+                  _textEscape,
+                  (match) => match[1] == 'n' ? '\n' : '\\',
+                )
+          : trimmedLine.replaceAll(timestampPattern, '').trim();
 
       for (final timestamp in timestamps) {
         lyrics.add(

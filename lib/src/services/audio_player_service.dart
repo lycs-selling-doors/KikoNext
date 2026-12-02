@@ -141,9 +141,9 @@ class AudioPlayerService {
     _audioHandler = await AudioService.init(
       builder: () => _AudioPlayerHandler(this),
       config: const AudioServiceConfig(
-        androidNotificationChannelId:
-            'com.example.kikoeru_flutter.channel.audio',
-        androidNotificationChannelName: 'Kikoeru Audio',
+        androidNotificationChannelId: 'com.kikonext.app.channel.audio',
+        androidNotificationChannelName: 'KikoNext Audio',
+        androidNotificationIcon: 'mipmap/launcher_icon',
         androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
         androidShowNotificationBadge: true,

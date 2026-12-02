@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -97,6 +98,7 @@ class HistoryWorkCard extends ConsumerWidget {
                     child: Material(
                       color: Colors.transparent,
                       child: PrivacyBlurCover(
+                        ageRating: work.age,
                         child: CachedNetworkImage(
                           imageUrl: work.getCoverImageUrl(host, token: token),
                           httpHeaders: httpHeaders,

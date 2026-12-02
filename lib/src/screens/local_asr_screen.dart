@@ -1,5 +1,6 @@
 import 'dart:io';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import '../providers/audio_provider.dart';
 import '../providers/local_asr_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../utils/kiko_next_palette.dart';
+import '../widgets/subtitle_polish_dialog.dart';
 import '../utils/snackbar_util.dart';
 import '../widgets/kiko_next_brand.dart';
 
@@ -16,9 +18,11 @@ class LocalAsrScreen extends ConsumerStatefulWidget {
   const LocalAsrScreen({
     super.key,
     this.initialTab = 0,
+    this.showBackButton = true,
   });
 
   final int initialTab;
+  final bool showBackButton;
 
   @override
   ConsumerState<LocalAsrScreen> createState() => _LocalAsrScreenState();
@@ -53,8 +57,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     if (!_manualRtfSeeded && !state.isLoading) {
       _manualRtfSeeded = true;
       if (state.settings.rtfManualLimit != null) {
-        _manualRtfController.text =
-            state.settings.rtfManualLimit!.toStringAsFixed(2);
+        _manualRtfController.text = state.settings.rtfManualLimit!
+            .toStringAsFixed(2);
       }
       if (state.settings.customBaseUrl != null) {
         _customMirrorController.text = state.settings.customBaseUrl!;
@@ -66,13 +70,24 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
       appBar: AppBar(
         backgroundColor: p.bg,
         elevation: 0,
-        title: Text(
-          '本地听写',
-          style: TextStyle(
-            color: p.text,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-          ),
+        automaticallyImplyLeading: widget.showBackButton,
+        centerTitle: !widget.showBackButton ? false : true,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!widget.showBackButton) ...[
+              const KikoNextLogoMark(size: 26),
+              const SizedBox(width: 10),
+            ],
+            Text(
+              '本地听写',
+              style: TextStyle(
+                color: p.text,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
         ),
         actions: [
           IconButton(
@@ -94,8 +109,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
               child: FlatSectionCard(
                 color: p.red.withValues(alpha: 0.10),
                 borderColor: p.red.withValues(alpha: 0.45),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 child: Row(
                   children: [
                     Icon(Icons.error_outline, color: p.red, size: 18),
@@ -220,7 +237,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     foregroundColor: Colors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -275,11 +294,38 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
               ],
             ),
           )
-        else
+        else ...[
+          if (state.jobs.any((j) => !j.isActive))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Text(
+                    '共 ${state.jobs.length} 条任务',
+                    style: TextStyle(color: p.dim, fontSize: 12),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () =>
+                        ref.read(localAsrProvider.notifier).clearFinishedJobs(),
+                    icon: Icon(
+                      Icons.cleaning_services_outlined,
+                      size: 15,
+                      color: p.muted,
+                    ),
+                    label: Text(
+                      '清理已完成/失败',
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           for (final job in state.jobs) ...[
             _buildJobCard(p, state, job),
             const SizedBox(height: 10),
           ],
+        ],
       ],
     );
   }
@@ -292,7 +338,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               FlatBadgePill(
                 label: state.runtimeInfo.cpuOnly
@@ -303,22 +351,23 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 borderColor: p.accent.withValues(alpha: 0.35),
                 icon: Icons.memory,
               ),
-              const SizedBox(width: 8),
               FlatBadgePill(
                 label: vadReady ? 'V3 R18 VAD 就绪' : 'VAD 未就绪',
                 color: (vadReady ? p.green : p.orange).withValues(alpha: 0.14),
                 textColor: vadReady ? p.green : p.orange,
-                borderColor:
-                    (vadReady ? p.green : p.orange).withValues(alpha: 0.35),
+                borderColor: (vadReady ? p.green : p.orange).withValues(
+                  alpha: 0.35,
+                ),
               ),
-              const SizedBox(width: 8),
               FlatBadgePill(
                 label: modelReady ? 'Galgame Q8_0 已安装' : '需安装 ASR 模型',
-                color:
-                    (modelReady ? p.green : p.orange).withValues(alpha: 0.14),
+                color: (modelReady ? p.green : p.orange).withValues(
+                  alpha: 0.14,
+                ),
                 textColor: modelReady ? p.green : p.orange,
-                borderColor:
-                    (modelReady ? p.green : p.orange).withValues(alpha: 0.35),
+                borderColor: (modelReady ? p.green : p.orange).withValues(
+                  alpha: 0.35,
+                ),
               ),
             ],
           ),
@@ -406,8 +455,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
             runSpacing: 4,
             children: [
               if (job.workId != null && job.workId!.isNotEmpty)
-                Text(job.workId!,
-                    style: TextStyle(color: p.muted, fontSize: 11.5)),
+                Text(
+                  job.workId!,
+                  style: TextStyle(color: p.muted, fontSize: 11.5),
+                ),
               if (job.totalClips > 0)
                 Text(
                   '片段 ${job.completedClips}/${job.totalClips}',
@@ -432,10 +483,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
           ),
           if (job.error != null && job.error!.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(
-              job.error!,
-              style: TextStyle(color: p.red, fontSize: 12),
-            ),
+            Text(job.error!, style: TextStyle(color: p.red, fontSize: 12)),
           ],
           if (liveSegs.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -465,55 +513,77 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
             ),
           ],
           const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (job.isActive) ...[
-                TextButton.icon(
-                  onPressed: () => notifier.pauseJob(job.jobId),
-                  icon: const Icon(Icons.pause, size: 16),
-                  label: const Text('暂停'),
-                ),
-                TextButton.icon(
-                  onPressed: () => notifier.cancelJob(job.jobId),
-                  icon: Icon(Icons.close, size: 16, color: p.red),
-                  label: Text('取消', style: TextStyle(color: p.red)),
-                ),
-              ] else if (job.isPaused) ...[
-                TextButton.icon(
-                  onPressed: () => notifier.resumeJob(job.jobId),
-                  icon: const Icon(Icons.play_arrow, size: 16),
-                  label: const Text('继续'),
-                ),
-                TextButton.icon(
-                  onPressed: () => notifier.cancelJob(job.jobId),
-                  icon: Icon(Icons.close, size: 16, color: p.red),
-                  label: Text('取消', style: TextStyle(color: p.red)),
-                ),
-              ] else if (job.isCompleted &&
-                  (job.lrcPath != null || job.vttPath != null)) ...[
-                FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent.withValues(alpha: 0.14),
-                    foregroundColor: p.accent,
-                    elevation: 0,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.end,
+              children: [
+                if (job.isActive) ...[
+                  TextButton.icon(
+                    onPressed: () => notifier.pauseJob(job.jobId),
+                    icon: const Icon(Icons.pause, size: 16),
+                    label: const Text('暂停'),
                   ),
-                  onPressed: () async {
-                    final path = job.lrcPath ?? job.vttPath!;
-                    if (await File(path).exists()) {
-                      await ref
-                          .read(lyricControllerProvider.notifier)
-                          .loadLyricFromLocalFile(path);
-                      if (mounted) {
-                        SnackBarUtil.showSuccess(context, '已加载生成的字幕到播放器');
+                  TextButton.icon(
+                    onPressed: () => notifier.cancelJob(job.jobId),
+                    icon: Icon(Icons.close, size: 16, color: p.red),
+                    label: Text('取消', style: TextStyle(color: p.red)),
+                  ),
+                ] else if (job.isPaused) ...[
+                  TextButton.icon(
+                    onPressed: () => notifier.resumeJob(job.jobId),
+                    icon: const Icon(Icons.play_arrow, size: 16),
+                    label: const Text('继续'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => notifier.cancelJob(job.jobId),
+                    icon: Icon(Icons.close, size: 16, color: p.red),
+                    label: Text('取消', style: TextStyle(color: p.red)),
+                  ),
+                ] else if (job.isCompleted &&
+                    (job.lrcPath != null || job.vttPath != null)) ...[
+                  FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.accent.withValues(alpha: 0.14),
+                      foregroundColor: p.accent,
+                      elevation: 0,
+                    ),
+                    onPressed: () async {
+                      final path = job.lrcPath ?? job.vttPath!;
+                      if (await File(path).exists()) {
+                        await ref
+                            .read(lyricControllerProvider.notifier)
+                            .loadLyricFromLocalFile(path);
+                        if (mounted) {
+                          SnackBarUtil.showSuccess(context, '已加载生成的字幕到播放器');
+                        }
                       }
-                    }
-                  },
-                  icon: const Icon(Icons.subtitles, size: 16),
-                  label: const Text('载入播放器字幕'),
-                ),
+                    },
+                    icon: const Icon(Icons.subtitles, size: 16),
+                    label: const Text('载入播放器字幕'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.green,
+                      backgroundColor: p.surface2,
+                      side: BorderSide(color: p.border),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    onPressed: () => SubtitlePolishDialog.show(
+                      context,
+                      localFilePath: job.lrcPath ?? job.vttPath,
+                      titleHint: job.trackTitle,
+                    ),
+                    icon: const Icon(Icons.auto_awesome, size: 16),
+                    label: const Text('AI 润色'),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ],
       ),
@@ -552,8 +622,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   ),
                   FlatBadgePill(
                     label: runtime.vadModelReady ? '768 KiB 就绪' : '仅 Android',
-                    color: (runtime.vadModelReady ? p.green : p.dim)
-                        .withValues(alpha: 0.14),
+                    color: (runtime.vadModelReady ? p.green : p.dim).withValues(
+                      alpha: 0.14,
+                    ),
                     textColor: runtime.vadModelReady ? p.green : p.dim,
                   ),
                 ],
@@ -590,8 +661,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   ),
                   FlatBadgePill(
                     label: model.installed ? '已校验就绪' : '未安装',
-                    color: (model.installed ? p.green : p.orange)
-                        .withValues(alpha: 0.14),
+                    color: (model.installed ? p.green : p.orange).withValues(
+                      alpha: 0.14,
+                    ),
                     textColor: model.installed ? p.green : p.orange,
                   ),
                 ],
@@ -619,11 +691,13 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
               ],
               if (model.error != null && model.error!.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(model.error!, style: TextStyle(color: p.red, fontSize: 12)),
+                Text(
+                  model.error!,
+                  style: TextStyle(color: p.red, fontSize: 12),
+                ),
               ],
               const SizedBox(height: 12),
-              Text('下载源 / 镜像',
-                  style: TextStyle(color: p.muted, fontSize: 12)),
+              Text('下载源 / 镜像', style: TextStyle(color: p.muted, fontSize: 12)),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 8,
@@ -635,8 +709,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.mirrorMode == 'huggingface',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(mirrorMode: 'huggingface'),
-                            )
+                            settings.copyWith(mirrorMode: 'huggingface'),
+                          )
                         : null,
                   ),
                   _choicePill(
@@ -645,8 +719,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.mirrorMode == 'hf_mirror',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(mirrorMode: 'hf_mirror'),
-                            )
+                            settings.copyWith(mirrorMode: 'hf_mirror'),
+                          )
                         : null,
                   ),
                   _choicePill(
@@ -655,8 +729,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.mirrorMode == 'custom',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(mirrorMode: 'custom'),
-                            )
+                            settings.copyWith(mirrorMode: 'custom'),
+                          )
                         : null,
                   ),
                 ],
@@ -693,7 +767,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 children: [
                   if (model.downloading)
                     OutlinedButton.icon(
-                      onPressed: supported ? notifier.cancelModelDownload : null,
+                      onPressed: supported
+                          ? notifier.cancelModelDownload
+                          : null,
                       icon: Icon(Icons.stop, size: 16, color: p.red),
                       label: Text('取消下载', style: TextStyle(color: p.red)),
                     )
@@ -706,11 +782,11 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                       ),
                       onPressed: supported && !model.installed
                           ? () => notifier.startModelDownload(
-                                mirrorMode: settings.mirrorMode,
-                                customBaseUrl: settings.mirrorMode == 'custom'
-                                    ? _customMirrorController.text.trim()
-                                    : null,
-                              )
+                              mirrorMode: settings.mirrorMode,
+                              customBaseUrl: settings.mirrorMode == 'custom'
+                                  ? _customMirrorController.text.trim()
+                                  : null,
+                            )
                           : null,
                       icon: const Icon(Icons.download, size: 16),
                       label: Text(model.installed ? '模型已安装' : '下载并校验 (854 MB)'),
@@ -791,8 +867,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                         selected: settings.backendMode == mode,
                         onTap: supported
                             ? () => notifier.updateSettings(
-                                  settings.copyWith(backendMode: mode),
-                                )
+                                settings.copyWith(backendMode: mode),
+                              )
                             : null,
                       ),
                   ],
@@ -845,8 +921,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     ),
                     onPressed:
                         supported && model.installed && !state.isRunningSelfTest
-                            ? () => notifier.runHardwareSelfTest()
-                            : null,
+                        ? () => notifier.runHardwareSelfTest()
+                        : null,
                     icon: state.isRunningSelfTest
                         ? SizedBox(
                             width: 14,
@@ -863,8 +939,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   if (runtime.modelLoaded)
                     OutlinedButton.icon(
                       onPressed: supported ? notifier.unloadRuntime : null,
-                      icon: const Icon(Icons.cleaning_services_outlined,
-                          size: 16),
+                      icon: const Icon(
+                        Icons.cleaning_services_outlined,
+                        size: 16,
+                      ),
                       label: const Text('释放内存'),
                     ),
                 ],
@@ -907,8 +985,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.performancePreset == 'foreground',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(performancePreset: 'foreground'),
-                            )
+                            settings.copyWith(performancePreset: 'foreground'),
+                          )
                         : null,
                   ),
                   _choicePill(
@@ -917,8 +995,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.performancePreset == 'balanced',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(performancePreset: 'balanced'),
-                            )
+                            settings.copyWith(performancePreset: 'balanced'),
+                          )
                         : null,
                   ),
                   _choicePill(
@@ -927,8 +1005,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     selected: settings.performancePreset == 'full_speed',
                     onTap: supported
                         ? () => notifier.updateSettings(
-                              settings.copyWith(performancePreset: 'full_speed'),
-                            )
+                            settings.copyWith(performancePreset: 'full_speed'),
+                          )
                         : null,
                   ),
                 ],
@@ -947,8 +1025,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 value: settings.rtfWatchdogEnabled,
                 onChanged: supported
                     ? (val) => notifier.updateSettings(
-                          settings.copyWith(rtfWatchdogEnabled: val),
-                        )
+                        settings.copyWith(rtfWatchdogEnabled: val),
+                      )
                     : null,
               ),
               if (settings.rtfWatchdogEnabled) ...[
@@ -962,8 +1040,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                       selected: settings.rtfManualLimit == null,
                       onTap: supported
                           ? () => notifier.updateSettings(
-                                settings.copyWith(clearRtfManualLimit: true),
-                              )
+                              settings.copyWith(clearRtfManualLimit: true),
+                            )
                           : null,
                     ),
                     _choicePill(
@@ -974,9 +1052,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           ? () {
                               final parsed =
                                   double.tryParse(_manualRtfController.text) ??
-                                      1.5;
-                              _manualRtfController.text =
-                                  parsed.toStringAsFixed(2);
+                                  1.5;
+                              _manualRtfController.text = parsed
+                                  .toStringAsFixed(2);
                               notifier.updateSettings(
                                 settings.copyWith(
                                   rtfManualLimit: parsed > 0 ? parsed : 1.5,
@@ -995,7 +1073,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                         child: TextField(
                           controller: _manualRtfController,
                           keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
+                            decimal: true,
+                          ),
                           style: TextStyle(color: p.text, fontSize: 13),
                           decoration: InputDecoration(
                             labelText: 'RTF 上限（正数）',
@@ -1015,10 +1094,13 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                         onPressed: supported
                             ? () {
                                 final v = double.tryParse(
-                                    _manualRtfController.text.trim());
+                                  _manualRtfController.text.trim(),
+                                );
                                 if (v == null || !v.isFinite || v <= 0) {
                                   SnackBarUtil.showError(
-                                      context, '请输入大于 0 的有限正数');
+                                    context,
+                                    '请输入大于 0 的有限正数',
+                                  );
                                   return;
                                 }
                                 notifier.updateSettings(
@@ -1047,8 +1129,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 value: settings.autoSaveToSubtitleLibrary,
                 onChanged: supported
                     ? (val) => notifier.updateSettings(
-                          settings.copyWith(autoSaveToSubtitleLibrary: val),
-                        )
+                        settings.copyWith(autoSaveToSubtitleLibrary: val),
+                      )
                     : null,
               ),
             ],
@@ -1076,8 +1158,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     ? null
                     : () async {
                         final text = state.logs
-                            .map((e) =>
-                                '[${DateTime.fromMillisecondsSinceEpoch(e.timestampMs).toIso8601String()}] [${e.level}] [${e.component}] ${e.message}')
+                            .map(
+                              (e) =>
+                                  '[${DateTime.fromMillisecondsSinceEpoch(e.timestampMs).toIso8601String()}] [${e.level}] [${e.component}] ${e.message}',
+                            )
                             .join('\n');
                         await Clipboard.setData(ClipboardData(text: text));
                         if (mounted) {
@@ -1121,7 +1205,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           _ => p.muted,
                         };
                         final ts = DateTime.fromMillisecondsSinceEpoch(
-                            entry.timestampMs);
+                          entry.timestampMs,
+                        );
                         final time =
                             '${ts.hour.toString().padLeft(2, '0')}:${ts.minute.toString().padLeft(2, '0')}:${ts.second.toString().padLeft(2, '0')}';
                         return Padding(
@@ -1202,10 +1287,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
         decoration: BoxDecoration(
           color: selected ? p.accent : p.surface2,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected ? p.accent : p.border,
-            width: 1,
-          ),
+          border: Border.all(color: selected ? p.accent : p.border, width: 1),
         ),
         child: Text(
           label,
@@ -1244,20 +1326,20 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
   }
 
   String _stageLabel(String stage) => switch (stage) {
-        'queued' => '排队中',
-        'downloading_audio' => '下载音频',
-        'decoding_stereo' => '双声道解码',
-        'vad_segmenting' => 'V3-R18 语音切分',
-        'loading_model' => '加载 ASR 模型',
-        'transcribing' => 'Qwen3-ASR 识别中',
-        'recovering' => 'RTF 恢复重载中',
-        'writing_subtitles' => '写入字幕',
-        'completed' => '已完成',
-        'paused' => '已暂停',
-        'failed' => '失败',
-        'cancelled' => '已取消',
-        _ => stage,
-      };
+    'queued' => '排队中',
+    'downloading_audio' => '下载音频',
+    'decoding_stereo' => '双声道解码',
+    'vad_segmenting' => 'V3-R18 语音切分',
+    'loading_model' => '加载 ASR 模型',
+    'transcribing' => 'Qwen3-ASR 识别中',
+    'recovering' => 'RTF 恢复重载中',
+    'writing_subtitles' => '写入字幕',
+    'completed' => '已完成',
+    'paused' => '已暂停',
+    'failed' => '失败',
+    'cancelled' => '已取消',
+    _ => stage,
+  };
 
   String _formatMs(double ms) {
     final totalSec = (ms / 1000).floor();

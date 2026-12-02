@@ -9,6 +9,7 @@ import '../models/audio_gain_settings.dart';
 import '../models/audio_tap_playlist_mode.dart';
 import '../models/llm_api_protocol.dart';
 import '../models/sort_options.dart';
+import '../utils/age_rating.dart';
 import '../utils/persistent_enum_preference.dart';
 
 /// Triggers when Settings screen should refresh cache-related information.
@@ -792,6 +793,30 @@ final preloadNextSettingsProvider =
   return PreloadNextSettingsNotifier();
 });
 
+enum NsfwCoverShieldMode {
+  off('关闭'),
+  r18Only('仅屏蔽 R18'),
+  r15AndR18('屏蔽 R15 / R18'),
+  all('全部封面');
+
+  const NsfwCoverShieldMode(this.label);
+
+  final String label;
+
+  bool shouldBlur(String? ageRating) {
+    final level = AgeRatingFormatter.level(ageRating);
+    return switch (this) {
+      off => false,
+      r18Only => level == AgeRatingLevel.r18,
+      r15AndR18 => level == AgeRatingLevel.r18 || level == AgeRatingLevel.r15,
+      all => true,
+    };
+  }
+
+  NsfwCoverShieldMode get nextQuickToggle =>
+      values[(index + 1) % values.length];
+}
+
 /// 防社死设置
 class PrivacyModeSettings {
   final bool enabled;
@@ -799,6 +824,7 @@ class PrivacyModeSettings {
   final bool blurCoverInApp;
   final bool maskTitle;
   final String customTitle;
+  final NsfwCoverShieldMode nsfwShieldMode;
 
   const PrivacyModeSettings({
     this.enabled = false,
@@ -806,6 +832,7 @@ class PrivacyModeSettings {
     this.blurCoverInApp = false,
     this.maskTitle = false,
     this.customTitle = '正在播放音频',
+    this.nsfwShieldMode = NsfwCoverShieldMode.off,
   });
 
   PrivacyModeSettings copyWith({
@@ -814,6 +841,7 @@ class PrivacyModeSettings {
     bool? blurCoverInApp,
     bool? maskTitle,
     String? customTitle,
+    NsfwCoverShieldMode? nsfwShieldMode,
   }) {
     return PrivacyModeSettings(
       enabled: enabled ?? this.enabled,
@@ -821,8 +849,29 @@ class PrivacyModeSettings {
       blurCoverInApp: blurCoverInApp ?? this.blurCoverInApp,
       maskTitle: maskTitle ?? this.maskTitle,
       customTitle: customTitle ?? this.customTitle,
+      nsfwShieldMode: nsfwShieldMode ?? this.nsfwShieldMode,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PrivacyModeSettings &&
+      other.enabled == enabled &&
+      other.blurCover == blurCover &&
+      other.blurCoverInApp == blurCoverInApp &&
+      other.maskTitle == maskTitle &&
+      other.customTitle == customTitle &&
+      other.nsfwShieldMode == nsfwShieldMode;
+
+  @override
+  int get hashCode => Object.hash(
+        enabled,
+        blurCover,
+        blurCoverInApp,
+        maskTitle,
+        customTitle,
+        nsfwShieldMode,
+      );
 }
 
 /// 防社死设置控制器
@@ -832,6 +881,7 @@ class PrivacyModeSettingsNotifier extends StateNotifier<PrivacyModeSettings> {
   static const String _blurCoverInAppKey = 'privacy_mode_blur_cover_in_app';
   static const String _maskTitleKey = 'privacy_mode_mask_title';
   static const String _customTitleKey = 'privacy_mode_custom_title';
+  static const String _nsfwShieldModeKey = 'privacy_nsfw_cover_shield_mode';
   bool _changedLocally = false;
 
   PrivacyModeSettingsNotifier() : super(const PrivacyModeSettings()) {
@@ -851,10 +901,14 @@ class PrivacyModeSettingsNotifier extends StateNotifier<PrivacyModeSettings> {
         blurCoverInApp: blurCoverInApp,
         maskTitle: prefs.getBool(_maskTitleKey) ?? false,
         customTitle: prefs.getString(_customTitleKey) ?? '正在播放音频',
+        nsfwShieldMode: NsfwCoverShieldMode.values.firstWhere(
+          (mode) => mode.name == prefs.getString(_nsfwShieldModeKey),
+          orElse: () => NsfwCoverShieldMode.off,
+        ),
       );
     } catch (e) {
       // 加载失败，使用默认值
-      state = const PrivacyModeSettings();
+      if (mounted && !_changedLocally) state = const PrivacyModeSettings();
     }
   }
 
@@ -889,16 +943,34 @@ class PrivacyModeSettingsNotifier extends StateNotifier<PrivacyModeSettings> {
     await prefs.setString(_customTitleKey, title);
   }
 
-  Future<void> resetToDefault() async {
+  Future<void> setNsfwShieldMode(NsfwCoverShieldMode mode) async {
     _changedLocally = true;
-    state = const PrivacyModeSettings();
+    state = state.copyWith(nsfwShieldMode: mode);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_enabledKey, state.enabled);
-      await prefs.setBool(_blurCoverKey, state.blurCover);
-      await prefs.setBool(_blurCoverInAppKey, state.blurCoverInApp);
-      await prefs.setBool(_maskTitleKey, state.maskTitle);
-      await prefs.setString(_customTitleKey, state.customTitle);
+      await prefs.setString(_nsfwShieldModeKey, mode.name);
+    } catch (_) {
+      // Keep the selected mode in memory if preferences are unavailable.
+    }
+  }
+
+  Future<void> cycleNsfwShieldMode() =>
+      setNsfwShieldMode(state.nsfwShieldMode.nextQuickToggle);
+
+  Future<void> resetToDefault() async {
+    _changedLocally = true;
+    const defaults = PrivacyModeSettings();
+    state = defaults;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.setBool(_enabledKey, defaults.enabled),
+        prefs.setBool(_blurCoverKey, defaults.blurCover),
+        prefs.setBool(_blurCoverInAppKey, defaults.blurCoverInApp),
+        prefs.setBool(_maskTitleKey, defaults.maskTitle),
+        prefs.setString(_customTitleKey, defaults.customTitle),
+        prefs.setString(_nsfwShieldModeKey, defaults.nsfwShieldMode.name),
+      ]);
     } catch (_) {
       // ignore
     }
@@ -920,6 +992,44 @@ final privacyModeSettingsProvider =
         (ref) {
   return PrivacyModeSettingsNotifier();
 });
+
+final playerDynamicColorProvider =
+    StateNotifierProvider<PlayerDynamicColorNotifier, bool>(
+  (ref) => PlayerDynamicColorNotifier(),
+);
+
+class PlayerDynamicColorNotifier extends StateNotifier<bool> {
+  static const _preferenceKey = 'player_dynamic_color_enabled';
+  bool _changedLocally = false;
+
+  PlayerDynamicColorNotifier() : super(true) {
+    _loadPreference();
+  }
+
+  Future<void> _loadPreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (mounted && !_changedLocally) {
+        state = prefs.getBool(_preferenceKey) ?? true;
+      }
+    } catch (_) {
+      // Use the default if preferences are unavailable.
+    }
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    _changedLocally = true;
+    state = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_preferenceKey, enabled);
+    } catch (_) {
+      // Keep the selection in memory if preferences are unavailable.
+    }
+  }
+
+  Future<void> toggle() => setEnabled(!state);
+}
 
 class AudioHapticsSettings {
   static const double minIntensity = 0.2;

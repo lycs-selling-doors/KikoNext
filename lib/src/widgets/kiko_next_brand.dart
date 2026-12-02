@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/kiko_next_palette.dart';
 
+/// Original KikoNext geometric emblem: asymmetric 3-bar acoustic waveform prism.
 class KikoNextLogoMark extends StatelessWidget {
   const KikoNextLogoMark({
     super.key,
@@ -16,19 +17,20 @@ class KikoNextLogoMark extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: p.accent.withValues(alpha: 0.14),
+        color: p.surface2,
         borderRadius: BorderRadius.circular(size * 0.28),
         border: Border.all(
-          color: p.accent.withValues(alpha: 0.45),
+          color: p.border,
           width: 1,
         ),
       ),
       child: Center(
         child: CustomPaint(
-          size: Size(size * 0.56, size * 0.56),
-          painter: _KikoMarkPainter(
-            primary: p.accent,
-            secondary: p.green,
+          size: Size(size * 0.62, size * 0.62),
+          painter: _AcousticPrismPainter(
+            accent: p.accent,
+            teal: p.green,
+            neutral: p.text,
           ),
         ),
       ),
@@ -36,51 +38,62 @@ class KikoNextLogoMark extends StatelessWidget {
   }
 }
 
-class _KikoMarkPainter extends CustomPainter {
-  const _KikoMarkPainter({
-    required this.primary,
-    required this.secondary,
+class _AcousticPrismPainter extends CustomPainter {
+  const _AcousticPrismPainter({
+    required this.accent,
+    required this.teal,
+    required this.neutral,
   });
 
-  final Color primary;
-  final Color secondary;
+  final Color accent;
+  final Color teal;
+  final Color neutral;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final stemPaint = Paint()
-      ..color = primary
-      ..strokeWidth = w * 0.22
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
+    final barWidth = w * 0.20;
+    final radius = Radius.circular(barWidth * 0.45);
 
-    final armPaint = Paint()
-      ..color = secondary
-      ..strokeWidth = w * 0.20
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
+    // Left medium bar (neutral ink)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.08, h * 0.30, barWidth, h * 0.50),
+        radius,
+      ),
+      Paint()..color = neutral,
+    );
 
-    canvas.drawLine(
-      Offset(w * 0.22, h * 0.14),
-      Offset(w * 0.22, h * 0.86),
-      stemPaint,
+    // Center tall bar (studio violet accent)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.40, h * 0.12, barWidth, h * 0.76),
+        radius,
+      ),
+      Paint()..color = accent,
     );
-    canvas.drawLine(
-      Offset(w * 0.78, h * 0.18),
-      Offset(w * 0.30, h * 0.50),
-      armPaint,
+
+    // Right elevated pulse bar + whisper dot (studio teal)
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.72, h * 0.24, barWidth, h * 0.38),
+        radius,
+      ),
+      Paint()..color = teal,
     );
-    canvas.drawLine(
-      Offset(w * 0.30, h * 0.50),
-      Offset(w * 0.80, h * 0.84),
-      stemPaint,
+    canvas.drawCircle(
+      Offset(w * 0.82, h * 0.78),
+      barWidth * 0.42,
+      Paint()..color = teal,
     );
   }
 
   @override
-  bool shouldRepaint(covariant _KikoMarkPainter oldDelegate) =>
-      oldDelegate.primary != primary || oldDelegate.secondary != secondary;
+  bool shouldRepaint(covariant _AcousticPrismPainter oldDelegate) =>
+      oldDelegate.accent != accent ||
+      oldDelegate.teal != teal ||
+      oldDelegate.neutral != neutral;
 }
 
 class FlatSectionCard extends StatelessWidget {
@@ -89,7 +102,7 @@ class FlatSectionCard extends StatelessWidget {
     required this.child,
     this.padding,
     this.margin,
-    this.radius = 14,
+    this.radius = 12,
     this.color,
     this.borderColor,
   });
@@ -129,7 +142,6 @@ class FlatBadgePill extends StatelessWidget {
     this.borderColor,
     this.icon,
     this.fontSize = 11,
-    this.padding = const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
   });
 
   final String label;
@@ -138,14 +150,13 @@ class FlatBadgePill extends StatelessWidget {
   final Color? borderColor;
   final IconData? icon;
   final double fontSize;
-  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
     final fg = textColor ?? p.muted;
     return Container(
-      padding: padding,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: color ?? p.surface2,
         borderRadius: BorderRadius.circular(6),

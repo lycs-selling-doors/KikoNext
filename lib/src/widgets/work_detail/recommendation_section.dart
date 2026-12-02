@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -254,6 +255,7 @@ class _RecommendationCard extends ConsumerWidget {
     return Hero(
       tag: 'rec_work_cover_${work.id}',
       child: PrivacyBlurCover(
+        ageRating: work.age,
         borderRadius: BorderRadius.circular(8),
         child: CachedNetworkImage(
           imageUrl: url,

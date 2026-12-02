@@ -1,8 +1,10 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../providers/settings_provider.dart';
+import '../utils/kiko_next_palette.dart';
 import '../utils/snackbar_util.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/common_input_dialog.dart';
@@ -53,6 +55,7 @@ class _PrivacyModeSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(privacyModeSettingsProvider);
+    final p = context.kikoPalette;
 
     return SettingsSubpageScaffold(
       title: S.of(context).privacyModeSettingsTitle,
@@ -123,6 +126,52 @@ class _PrivacyModeSettingsScreenState
                     .read(privacyModeSettingsProvider.notifier)
                     .setEnabled(value);
               },
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          SettingsSectionCard(
+            color: Colors.transparent,
+            margin: EdgeInsets.zero,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.surface,
+                border: Border.all(color: p.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                    child: Text(
+                      'NSFW 封面屏蔽',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  RadioGroup<NsfwCoverShieldMode>(
+                    groupValue: settings.nsfwShieldMode,
+                    onChanged: (mode) {
+                      if (mode != null) {
+                        ref
+                            .read(privacyModeSettingsProvider.notifier)
+                            .setNsfwShieldMode(mode);
+                      }
+                    },
+                    child: Column(
+                      children: [
+                        for (final mode in NsfwCoverShieldMode.values)
+                          RadioListTile<NsfwCoverShieldMode>(
+                            value: mode,
+                            title: Text(mode.label),
+                            activeColor: p.accent,
+                            dense: true,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 16),

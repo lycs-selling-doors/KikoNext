@@ -29,7 +29,7 @@ function Copy-RuntimeFile($RelativePath, $Destination) {
     }
 }
 
-Copy-RuntimeFile 'bin/llama-server' (Join-Path $androidLibraries 'libqwen_llama_server.so')
+Copy-RuntimeFile 'bin/llama-server' (Join-Path $androidLibraries 'libllama_asr_cli.so')
 Copy-RuntimeFile 'LICENSE' (Join-Path (Split-Path -Parent $dspLibraries) 'llama.cpp-LICENSE.txt')
 $hostLibraries = @(
     'libllama-server-impl.so', 'libllama-common.so', 'libmtmd.so', 'libllama.so',

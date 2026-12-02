@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -139,15 +141,14 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
               final p = context.kikoPalette;
               final playerContent = Container(
                 height: playerHeight,
-                margin: useLiquidGlass
-                    ? EdgeInsets.zero
-                    : const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                margin: EdgeInsets.zero,
                 decoration: useLiquidGlass
                     ? const BoxDecoration(color: Colors.transparent)
                     : BoxDecoration(
                         color: p.mini,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: p.border, width: 1),
+                        border: Border(
+                          top: BorderSide(color: p.border, width: 1),
+                        ),
                       ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(
@@ -409,8 +410,8 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                     width: 34,
                                     height: 34,
                                     decoration: BoxDecoration(
-                                      color: p.text,
-                                      shape: BoxShape.circle,
+                                      color: p.accent,
+                                      borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: IconButton(
                                       padding: EdgeInsets.zero,
@@ -429,11 +430,11 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                       },
                                       icon: Icon(
                                         isPlaying
-                                            ? Icons.pause
-                                            : Icons.play_arrow,
-                                        color: p.bg,
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        color: Colors.white,
                                       ),
-                                      iconSize: 20,
+                                      iconSize: 21,
                                     ),
                                   ),
                                 IconButton(
@@ -555,6 +556,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
       ),
       child: (workCoverUrl ?? track.artworkUrl) != null
           ? PrivacyBlurCover(
+              compactBadge: true,
               borderRadius: BorderRadius.circular(8),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(8),
