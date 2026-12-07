@@ -1,3 +1,59 @@
+List<int> _cpuIds(Object? value) =>
+    (value as List?)?.whereType<int>().toList(growable: false) ?? const [];
+
+class CpuCoreInfo {
+  const CpuCoreInfo({
+    required this.id,
+    required this.cluster,
+    required this.capacity,
+    required this.maxFreqKhz,
+    required this.allowed,
+  });
+
+  final int id;
+  final String cluster;
+  final int capacity;
+  final int maxFreqKhz;
+  final bool allowed;
+
+  factory CpuCoreInfo.fromMap(Map<Object?, Object?> map) => CpuCoreInfo(
+    id: (map['id'] as num?)?.toInt() ?? 0,
+    cluster: map['cluster']?.toString() ?? '',
+    capacity: (map['capacity'] as num?)?.toInt() ?? 0,
+    maxFreqKhz: (map['maxFreqKhz'] as num?)?.toInt() ?? 0,
+    allowed: map['allowed'] == true,
+  );
+}
+
+class CpuTopologyInfo {
+  const CpuTopologyInfo({
+    this.cores = const [],
+    this.littleCoreIds = const [],
+    this.little2MaskHex,
+    this.allowedCoreIds = const [],
+    this.tasksetAvailable = false,
+  });
+
+  final List<CpuCoreInfo> cores;
+  final List<int> littleCoreIds;
+  final String? little2MaskHex;
+  final List<int> allowedCoreIds;
+  final bool tasksetAvailable;
+
+  factory CpuTopologyInfo.fromMap(Map<Object?, Object?> map) => CpuTopologyInfo(
+    cores:
+        (map['cores'] as List?)
+            ?.whereType<Map<Object?, Object?>>()
+            .map(CpuCoreInfo.fromMap)
+            .toList(growable: false) ??
+        const [],
+    littleCoreIds: _cpuIds(map['littleCoreIds']),
+    little2MaskHex: map['little2MaskHex']?.toString(),
+    allowedCoreIds: _cpuIds(map['allowedCoreIds']),
+    tasksetAvailable: map['tasksetAvailable'] == true,
+  );
+}
+
 class LocalAsrRuntimeInfo {
   const LocalAsrRuntimeInfo({
     required this.flavor,
@@ -8,6 +64,8 @@ class LocalAsrRuntimeInfo {
     required this.supportedBackends,
     this.activeBackend,
     this.activeModelId,
+    this.cpuTopology = const CpuTopologyInfo(),
+    this.activeAffinityMask,
     required this.modelLoaded,
     required this.htpVerified,
     this.htpProbeMessage,
@@ -22,22 +80,24 @@ class LocalAsrRuntimeInfo {
   final List<String> supportedBackends;
   final String? activeBackend;
   final String? activeModelId;
+  final CpuTopologyInfo cpuTopology;
+  final String? activeAffinityMask;
   final bool modelLoaded;
   final bool htpVerified;
   final String? htpProbeMessage;
   final bool supported;
 
   factory LocalAsrRuntimeInfo.unsupported() => const LocalAsrRuntimeInfo(
-        flavor: 'unsupported',
-        cpuOnly: true,
-        runtimeLabel: 'Android only',
-        vadModelReady: false,
-        vadModelSha256: '',
-        supportedBackends: [],
-        modelLoaded: false,
-        htpVerified: false,
-        supported: false,
-      );
+    flavor: 'unsupported',
+    cpuOnly: true,
+    runtimeLabel: 'Android only',
+    vadModelReady: false,
+    vadModelSha256: '',
+    supportedBackends: [],
+    modelLoaded: false,
+    htpVerified: false,
+    supported: false,
+  );
 
   factory LocalAsrRuntimeInfo.fromMap(Map<Object?, Object?> map) {
     final rawBackends = map['supportedBackends'];
@@ -53,6 +113,10 @@ class LocalAsrRuntimeInfo {
       supportedBackends: backends,
       activeBackend: map['activeBackend']?.toString(),
       activeModelId: map['activeModelId']?.toString(),
+      cpuTopology: CpuTopologyInfo.fromMap(
+        (map['cpuTopology'] as Map<Object?, Object?>?) ?? const {},
+      ),
+      activeAffinityMask: map['activeAffinityMask']?.toString(),
       modelLoaded: map['modelLoaded'] == true,
       htpVerified: map['htpVerified'] == true,
       htpProbeMessage: map['htpProbeMessage']?.toString(),
@@ -84,6 +148,83 @@ class LocalAsrFileInfo {
   }
 }
 
+LocalAsrFileInfo? _modelFile(Object? value) =>
+    value is Map<Object?, Object?> ? LocalAsrFileInfo.fromMap(value) : null;
+
+class LocalAsrModelEntry {
+  const LocalAsrModelEntry({
+    required this.id,
+    required this.displayName,
+    required this.format,
+    required this.builtin,
+    required this.installed,
+    required this.mainFileName,
+    required this.mainSize,
+    this.mainSha256,
+    this.mmprojFileName,
+    required this.mmprojSize,
+    this.mmprojSha256,
+    this.tokensFileName,
+    this.cmvnFileName,
+    this.customPrompt,
+    this.downloadBaseUrl,
+    this.repoPath,
+    required this.tensorMetadata,
+    this.mainFile,
+    this.mmprojFile,
+    this.tokensFile,
+    this.cmvnFile,
+  });
+
+  final String id;
+  final String displayName;
+  final String format;
+  final bool builtin;
+  final bool installed;
+  final String mainFileName;
+  final int mainSize;
+  final String? mainSha256;
+  final String? mmprojFileName;
+  final int mmprojSize;
+  final String? mmprojSha256;
+  final String? tokensFileName;
+  final String? cmvnFileName;
+  final String? customPrompt;
+  final String? downloadBaseUrl;
+  final String? repoPath;
+  final Map<Object?, Object?> tensorMetadata;
+  final LocalAsrFileInfo? mainFile;
+  final LocalAsrFileInfo? mmprojFile;
+  final LocalAsrFileInfo? tokensFile;
+  final LocalAsrFileInfo? cmvnFile;
+
+  factory LocalAsrModelEntry.fromMap(Map<Object?, Object?> map) =>
+      LocalAsrModelEntry(
+        id: map['id']?.toString() ?? '',
+        displayName: map['displayName']?.toString() ?? '',
+        format: map['format']?.toString() ?? 'gguf',
+        builtin: map['builtin'] == true,
+        installed: map['installed'] == true,
+        mainFileName: map['mainFileName']?.toString() ?? '',
+        mainSize: (map['mainSize'] as num?)?.toInt() ?? -1,
+        mainSha256: map['mainSha256']?.toString(),
+        mmprojFileName: map['mmprojFileName']?.toString(),
+        mmprojSize: (map['mmprojSize'] as num?)?.toInt() ?? -1,
+        mmprojSha256: map['mmprojSha256']?.toString(),
+        tokensFileName: map['tokensFileName']?.toString(),
+        cmvnFileName: map['cmvnFileName']?.toString(),
+        customPrompt: map['customPrompt']?.toString(),
+        downloadBaseUrl: map['downloadBaseUrl']?.toString(),
+        repoPath: map['repoPath']?.toString(),
+        tensorMetadata:
+            (map['tensorMetadata'] as Map<Object?, Object?>?) ?? const {},
+        mainFile: _modelFile(map['mainFile']),
+        mmprojFile: _modelFile(map['mmprojFile']),
+        tokensFile: _modelFile(map['tokensFile']),
+        cmvnFile: _modelFile(map['cmvnFile']),
+      );
+}
+
 class LocalAsrModelStatus {
   const LocalAsrModelStatus({
     required this.modelId,
@@ -99,6 +240,11 @@ class LocalAsrModelStatus {
     required this.mmprojFile,
     required this.mirrorMode,
     this.customBaseUrl,
+    this.models = const [],
+    this.vadCustomInstalled = false,
+    this.format = 'gguf',
+    this.tokensFile,
+    this.cmvnFile,
   });
 
   final String modelId;
@@ -114,39 +260,47 @@ class LocalAsrModelStatus {
   final LocalAsrFileInfo mmprojFile;
   final String mirrorMode;
   final String? customBaseUrl;
+  final List<LocalAsrModelEntry> models;
+  final bool vadCustomInstalled;
+  final String format;
+  final LocalAsrFileInfo? tokensFile;
+  final LocalAsrFileInfo? cmvnFile;
+  String get activeModelId => modelId;
 
   factory LocalAsrModelStatus.empty() => const LocalAsrModelStatus(
-        modelId: 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
-        displayName: 'Qwen3-ASR-0.6B JA-Anime-Galgame (Q8_0)',
-        installed: false,
-        downloading: false,
-        downloadProgress: 0,
-        downloadedBytes: 0,
-        totalBytes: 853837568,
-        mainFile: LocalAsrFileInfo(
-          name: 'Qwen3-ASR-0.6B-JA-Anime-Galgame.Q8_0.gguf',
-          size: 639444224,
-          sha256:
-              'ee51bec821198866c6ccff88af6d949e2b15a97ede0690064aed41efe14bc1fd',
-          installed: false,
-        ),
-        mmprojFile: LocalAsrFileInfo(
-          name: 'Qwen3-ASR-0.6B-JA-Anime-Galgame.mmproj-Q8_0.gguf',
-          size: 214393344,
-          sha256:
-              '5bd069c09f60f089377dd7efcdf940ad50509ae4c527b062aac7ce83b4d19d74',
-          installed: false,
-        ),
-        mirrorMode: 'huggingface',
-      );
+    modelId: 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
+    displayName: 'Qwen3-ASR-0.6B JA-Anime-Galgame (Q8_0)',
+    installed: false,
+    downloading: false,
+    downloadProgress: 0,
+    downloadedBytes: 0,
+    totalBytes: 853837568,
+    mainFile: LocalAsrFileInfo(
+      name: 'Qwen3-ASR-0.6B-JA-Anime-Galgame.Q8_0.gguf',
+      size: 639444224,
+      sha256:
+          'ee51bec821198866c6ccff88af6d949e2b15a97ede0690064aed41efe14bc1fd',
+      installed: false,
+    ),
+    mmprojFile: LocalAsrFileInfo(
+      name: 'Qwen3-ASR-0.6B-JA-Anime-Galgame.mmproj-Q8_0.gguf',
+      size: 214393344,
+      sha256:
+          '5bd069c09f60f089377dd7efcdf940ad50509ae4c527b062aac7ce83b4d19d74',
+      installed: false,
+    ),
+    mirrorMode: 'huggingface',
+  );
 
   factory LocalAsrModelStatus.fromMap(Map<Object?, Object?> map) {
     final mainMap = map['mainFile'] as Map<Object?, Object?>?;
     final mmprojMap = map['mmprojFile'] as Map<Object?, Object?>?;
     return LocalAsrModelStatus(
       modelId:
-          map['modelId']?.toString() ?? 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
-      displayName: map['displayName']?.toString() ??
+          (map['activeModelId'] ?? map['modelId'])?.toString() ??
+          'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
+      displayName:
+          map['displayName']?.toString() ??
           'Qwen3-ASR-0.6B JA-Anime-Galgame (Q8_0)',
       installed: map['installed'] == true,
       downloading: map['downloading'] == true,
@@ -163,6 +317,16 @@ class LocalAsrModelStatus {
           : LocalAsrModelStatus.empty().mmprojFile,
       mirrorMode: map['mirrorMode']?.toString() ?? 'huggingface',
       customBaseUrl: map['customBaseUrl']?.toString(),
+      models:
+          (map['models'] as List?)
+              ?.whereType<Map<Object?, Object?>>()
+              .map(LocalAsrModelEntry.fromMap)
+              .toList(growable: false) ??
+          const [],
+      vadCustomInstalled: map['vadCustomInstalled'] == true,
+      format: map['format']?.toString() ?? 'gguf',
+      tokensFile: _modelFile(map['tokensFile']),
+      cmvnFile: _modelFile(map['cmvnFile']),
     );
   }
 }
@@ -177,6 +341,18 @@ class LocalAsrSettings {
     this.idleUnloadMinutes = 5,
     this.mirrorMode = 'huggingface',
     this.customBaseUrl,
+    this.cpuAffinityMode = 'auto',
+    this.customCpuCores = const [],
+    this.customCpuMask,
+    this.customThreads,
+    this.batchSize = 512,
+    this.ubatchSize,
+    this.contextSize = 2048,
+    this.maxTokens = 256,
+    this.customNice,
+    this.customBulkGapMillis,
+    this.activeModelId = 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
+    this.customVadPath,
   });
 
   final String backendMode;
@@ -187,6 +363,18 @@ class LocalAsrSettings {
   final int idleUnloadMinutes;
   final String mirrorMode;
   final String? customBaseUrl;
+  final String cpuAffinityMode;
+  final List<int> customCpuCores;
+  final String? customCpuMask;
+  final int? customThreads;
+  final int batchSize;
+  final int? ubatchSize;
+  final int contextSize;
+  final int maxTokens;
+  final int? customNice;
+  final int? customBulkGapMillis;
+  final String activeModelId;
+  final String? customVadPath;
 
   factory LocalAsrSettings.fromMap(Map<Object?, Object?> map) {
     return LocalAsrSettings(
@@ -198,19 +386,45 @@ class LocalAsrSettings {
       idleUnloadMinutes: (map['idleUnloadMinutes'] as num?)?.toInt() ?? 5,
       mirrorMode: map['mirrorMode']?.toString() ?? 'huggingface',
       customBaseUrl: map['customBaseUrl']?.toString(),
+      cpuAffinityMode: map['cpuAffinityMode']?.toString() ?? 'auto',
+      customCpuCores: _cpuIds(map['customCpuCores']),
+      customCpuMask: map['customCpuMask']?.toString(),
+      customThreads: (map['customThreads'] as num?)?.toInt(),
+      batchSize: (map['batchSize'] as num?)?.toInt() ?? 512,
+      ubatchSize: (map['ubatchSize'] as num?)?.toInt(),
+      contextSize: (map['contextSize'] as num?)?.toInt() ?? 2048,
+      maxTokens: (map['maxTokens'] as num?)?.toInt() ?? 256,
+      customNice: (map['customNice'] as num?)?.toInt(),
+      customBulkGapMillis: (map['customBulkGapMillis'] as num?)?.toInt(),
+      activeModelId:
+          map['activeModelId']?.toString() ??
+          'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
+      customVadPath: map['customVadPath']?.toString(),
     );
   }
 
   Map<String, Object?> toMap() => {
-        'backendMode': backendMode,
-        'performancePreset': performancePreset,
-        'rtfWatchdogEnabled': rtfWatchdogEnabled,
-        'rtfManualLimit': rtfManualLimit,
-        'autoSaveToSubtitleLibrary': autoSaveToSubtitleLibrary,
-        'idleUnloadMinutes': idleUnloadMinutes,
-        'mirrorMode': mirrorMode,
-        'customBaseUrl': customBaseUrl,
-      };
+    'backendMode': backendMode,
+    'performancePreset': performancePreset,
+    'rtfWatchdogEnabled': rtfWatchdogEnabled,
+    'rtfManualLimit': rtfManualLimit,
+    'autoSaveToSubtitleLibrary': autoSaveToSubtitleLibrary,
+    'idleUnloadMinutes': idleUnloadMinutes,
+    'mirrorMode': mirrorMode,
+    'customBaseUrl': customBaseUrl,
+    'cpuAffinityMode': cpuAffinityMode,
+    'customCpuCores': customCpuCores,
+    'customCpuMask': customCpuMask,
+    'customThreads': customThreads,
+    'batchSize': batchSize,
+    'ubatchSize': ubatchSize,
+    'contextSize': contextSize,
+    'maxTokens': maxTokens,
+    'customNice': customNice,
+    'customBulkGapMillis': customBulkGapMillis,
+    'activeModelId': activeModelId,
+    'customVadPath': customVadPath,
+  };
 
   LocalAsrSettings copyWith({
     String? backendMode,
@@ -227,13 +441,26 @@ class LocalAsrSettings {
       backendMode: backendMode ?? this.backendMode,
       performancePreset: performancePreset ?? this.performancePreset,
       rtfWatchdogEnabled: rtfWatchdogEnabled ?? this.rtfWatchdogEnabled,
-      rtfManualLimit:
-          clearRtfManualLimit ? null : (rtfManualLimit ?? this.rtfManualLimit),
+      rtfManualLimit: clearRtfManualLimit
+          ? null
+          : (rtfManualLimit ?? this.rtfManualLimit),
       autoSaveToSubtitleLibrary:
           autoSaveToSubtitleLibrary ?? this.autoSaveToSubtitleLibrary,
       idleUnloadMinutes: idleUnloadMinutes ?? this.idleUnloadMinutes,
       mirrorMode: mirrorMode ?? this.mirrorMode,
       customBaseUrl: customBaseUrl ?? this.customBaseUrl,
+      cpuAffinityMode: cpuAffinityMode,
+      customCpuCores: customCpuCores,
+      customCpuMask: customCpuMask,
+      customThreads: customThreads,
+      batchSize: batchSize,
+      ubatchSize: ubatchSize,
+      contextSize: contextSize,
+      maxTokens: maxTokens,
+      customNice: customNice,
+      customBulkGapMillis: customBulkGapMillis,
+      activeModelId: activeModelId,
+      customVadPath: customVadPath,
     );
   }
 }

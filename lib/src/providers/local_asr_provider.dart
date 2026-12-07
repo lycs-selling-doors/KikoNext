@@ -271,10 +271,63 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     }
   }
 
-  Future<void> updateSettings(LocalAsrSettings next) async {
-    final saved = await _service.updateSettings(next);
-    if (mounted) {
-      state = state.copyWith(settings: saved, clearError: true);
+  Future<void> _runCommand(Future<Object?> Function() command) async {
+    try {
+      await command();
+      await refreshAll();
+    } catch (e) {
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
+    }
+  }
+
+  Future<void> selectModel(String id) =>
+      _runCommand(() => _service.selectModel(id));
+
+  Future<void> createCustomModel({
+    required String displayName,
+    required String format,
+    String? customPrompt,
+  }) => _runCommand(
+    () => _service.createCustomModel(
+      displayName: displayName,
+      format: format,
+      customPrompt: customPrompt,
+    ),
+  );
+
+  Future<void> importCustomModelFile(String id, String kind) => _runCommand(
+    () => _service.importCustomModelFile(modelId: id, kind: kind),
+  );
+
+  Future<void> deleteCustomModel(String id) =>
+      _runCommand(() => _service.deleteCustomModel(id));
+
+  Future<void> importCustomVadModel() =>
+      _runCommand(_service.importCustomVadModel);
+  Future<void> resetVadModel() => _runCommand(_service.resetVadModel);
+
+  Future<void> pauseAllJobs() => _runCommand(_service.pauseAllJobs);
+  Future<void> resumeAllJobs() => _runCommand(_service.resumeAllJobs);
+  Future<void> cancelPendingJobs() => _runCommand(_service.cancelPendingJobs);
+
+  Future<void> updateSettings(LocalAsrSettings next) {
+    final current = state.settings.toMap();
+    return patchSettings({
+      for (final entry in next.toMap().entries)
+        if (entry.value != current[entry.key]) entry.key: entry.value,
+    });
+  }
+
+  Future<void> patchSettings(Map<String, Object?> changes) async {
+    if (changes.isEmpty) return;
+    try {
+      final saved = await _service.updateSettings(
+        state.settings,
+        changes: changes,
+      );
+      if (mounted) state = state.copyWith(settings: saved, clearError: true);
+    } catch (e) {
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
     }
   }
 
@@ -346,20 +399,64 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     }
   }
 
+  final _batchTracksInFlight = <(int?, String)>{};
+
+  Future<int> enqueueTracksBatch(
+    List<({AudioTrack track, Work? work, String? outputBaseName})> items,
+  ) async {
+    var count = 0;
+    Object? failure;
+    for (final item in items) {
+      final workId = item.track.workId ?? item.work?.id;
+      final workLabel = workId == null
+          ? null
+          : LocalAsrService.formatWorkFolderId(workId);
+      final key = (workId, item.track.id);
+      if (state.jobs.any(
+            (job) =>
+                job.trackId == item.track.id &&
+                job.workId == workLabel &&
+                (job.isActive || job.isPaused),
+          ) ||
+          !_batchTracksInFlight.add(key)) {
+        continue;
+      }
+      try {
+        final job = await enqueueTrack(
+          track: item.track,
+          work: item.work,
+          outputBaseNameOverride: item.outputBaseName,
+        );
+        if (job.isFailed) throw StateError(job.error ?? '无法加入听写队列');
+        count++;
+      } catch (error) {
+        failure ??= error;
+      } finally {
+        _batchTracksInFlight.remove(key);
+      }
+    }
+    if (failure != null) {
+      throw StateError('已加入 $count 条，部分任务提交失败：$failure');
+    }
+    return count;
+  }
+
   Future<LocalAsrJob> enqueueTrack({
     required AudioTrack track,
     Work? work,
+    String? outputBaseNameOverride,
   }) async {
     final workId = track.workId ?? work?.id;
-    final workIdLabel =
-        workId != null ? LocalAsrService.formatWorkFolderId(workId) : null;
+    final workIdLabel = workId != null
+        ? LocalAsrService.formatWorkFolderId(workId)
+        : null;
     final target = await LocalAsrService.resolveSubtitleOutputTarget(
       workId: workId,
       trackTitle: track.title,
     );
 
-    final isLocal = LocalFileUrl.isLocalFileUrl(track.url) ||
-        File(track.url).existsSync();
+    final isLocal =
+        LocalFileUrl.isLocalFileUrl(track.url) || File(track.url).existsSync();
     final sourcePathOrUrl = isLocal
         ? (LocalFileUrl.pathFromUrl(track.url) ?? track.url)
         : track.url;
@@ -381,11 +478,10 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
       headers: headers.isEmpty ? null : headers,
       outputDir: target.outputDir,
       outputBaseName: target.outputBaseName,
+      outputBaseNameOverride: outputBaseNameOverride,
     );
-    final nextJobs = List<LocalAsrJob>.from(state.jobs);
-    nextJobs.insert(0, job);
-    if (mounted) {
-      state = state.copyWith(jobs: nextJobs, clearError: true);
+    if (mounted && !state.jobs.any((existing) => existing.jobId == job.jobId)) {
+      state = state.copyWith(jobs: [job, ...state.jobs], clearError: true);
     }
     return job;
   }

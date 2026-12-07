@@ -93,20 +93,72 @@ class LocalAsrService {
         : LocalAsrModelStatus.fromMap(result);
   }
 
+  Future<LocalAsrModelStatus> _modelCommand(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      method,
+      arguments,
+    );
+    if (result == null) return getModelStatus();
+    return LocalAsrModelStatus.fromMap(result);
+  }
+
+  Future<LocalAsrModelStatus> selectModel(String modelId) =>
+      _modelCommand('selectModel', {'modelId': modelId});
+
+  Future<LocalAsrModelEntry> createCustomModel({
+    required String displayName,
+    required String format,
+    String? customPrompt,
+  }) async {
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'createCustomModel',
+      {
+        'displayName': displayName,
+        'format': format,
+        'customPrompt': customPrompt,
+      },
+    );
+    if (result == null) throw StateError('createCustomModel returned null');
+    return LocalAsrModelEntry.fromMap(result);
+  }
+
+  Future<LocalAsrModelStatus> importCustomModelFile({
+    required String modelId,
+    required String kind,
+  }) => _modelCommand('importCustomModelFile', {
+    'modelId': modelId,
+    'kind': kind,
+  });
+
+  Future<LocalAsrModelStatus> deleteCustomModel(String modelId) =>
+      _modelCommand('deleteCustomModel', {'modelId': modelId});
+
+  Future<LocalAsrModelStatus> importCustomVadModel() =>
+      _modelCommand('importCustomVadModel');
+
+  Future<LocalAsrModelStatus> resetVadModel() => _modelCommand('resetVadModel');
+
   Future<LocalAsrSettings> getSettings() async {
     if (!isSupported) return const LocalAsrSettings();
-    final result =
-        await _methodChannel.invokeMapMethod<Object?, Object?>('getSettings');
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'getSettings',
+    );
     return result == null
         ? const LocalAsrSettings()
         : LocalAsrSettings.fromMap(result);
   }
 
-  Future<LocalAsrSettings> updateSettings(LocalAsrSettings settings) async {
+  Future<LocalAsrSettings> updateSettings(
+    LocalAsrSettings settings, {
+    Map<String, Object?>? changes,
+  }) async {
     if (!isSupported) return settings;
     final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
       'updateSettings',
-      settings.toMap(),
+      changes ?? settings.toMap(),
     );
     return result == null ? settings : LocalAsrSettings.fromMap(result);
   }
@@ -137,21 +189,20 @@ class LocalAsrService {
     Map<String, String>? headers,
     required String outputDir,
     required String outputBaseName,
+    String? outputBaseNameOverride,
   }) async {
-    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
-      'enqueueTranscription',
-      {
-        'jobId': jobId,
-        'workId': workId,
-        'trackId': trackId,
-        'trackTitle': trackTitle,
-        'sourceType': sourceType,
-        'sourcePathOrUrl': sourcePathOrUrl,
-        'headers': headers,
-        'outputDir': outputDir,
-        'outputBaseName': outputBaseName,
-      },
-    );
+    final result = await _methodChannel
+        .invokeMapMethod<Object?, Object?>('enqueueTranscription', {
+          'jobId': jobId,
+          'workId': workId,
+          'trackId': trackId,
+          'trackTitle': trackTitle,
+          'sourceType': sourceType,
+          'sourcePathOrUrl': sourcePathOrUrl,
+          'headers': headers,
+          'outputDir': outputDir,
+          'outputBaseName': outputBaseNameOverride ?? outputBaseName,
+        });
     if (result == null) {
       throw StateError('enqueueTranscription returned null');
     }
@@ -184,6 +235,15 @@ class LocalAsrService {
         )) ??
         false;
   }
+
+  Future<int> _bulkJobCommand(String method) async {
+    if (!isSupported) return 0;
+    return await _methodChannel.invokeMethod<int>(method) ?? 0;
+  }
+
+  Future<int> pauseAllJobs() => _bulkJobCommand('pauseAllJobs');
+  Future<int> resumeAllJobs() => _bulkJobCommand('resumeAllJobs');
+  Future<int> cancelPendingJobs() => _bulkJobCommand('cancelPendingJobs');
 
   Future<List<LocalAsrJob>> getJobs() async {
     if (!isSupported) return const [];

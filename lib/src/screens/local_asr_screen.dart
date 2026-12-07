@@ -31,8 +31,8 @@ class LocalAsrScreen extends ConsumerStatefulWidget {
 class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
   late int _tabIndex;
   final _customMirrorController = TextEditingController();
-  final _manualRtfController = TextEditingController();
-  bool _manualRtfSeeded = false;
+  bool _mirrorSeeded = false;
+  bool _modelCommandBusy = false;
 
   @override
   void initState() {
@@ -46,7 +46,6 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
   @override
   void dispose() {
     _customMirrorController.dispose();
-    _manualRtfController.dispose();
     super.dispose();
   }
 
@@ -54,12 +53,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
     final state = ref.watch(localAsrProvider);
-    if (!_manualRtfSeeded && !state.isLoading) {
-      _manualRtfSeeded = true;
-      if (state.settings.rtfManualLimit != null) {
-        _manualRtfController.text = state.settings.rtfManualLimit!
-            .toStringAsFixed(2);
-      }
+    if (!_mirrorSeeded && !state.isLoading) {
+      _mirrorSeeded = true;
       if (state.settings.customBaseUrl != null) {
         _customMirrorController.text = state.settings.customBaseUrl!;
       }
@@ -94,6 +89,31 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
             tooltip: '刷新状态',
             onPressed: () => ref.read(localAsrProvider.notifier).refreshAll(),
             icon: Icon(Icons.refresh, color: p.muted),
+          ),
+          PopupMenuButton<String>(
+            tooltip: '更多选项',
+            icon: Icon(Icons.more_vert, color: p.muted),
+            onSelected: (value) {
+              if (value == 'expert_settings') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const LocalAsrExpertSettingsScreen(),
+                  ),
+                );
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem<String>(
+                value: 'expert_settings',
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_outlined, size: 18),
+                    SizedBox(width: 10),
+                    Text('推理高级设置'),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -295,6 +315,32 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
             ),
           )
         else ...[
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: state.jobs.any((job) => job.isActive)
+                    ? ref.read(localAsrProvider.notifier).pauseAllJobs
+                    : null,
+                child: const Text('全部暂停'),
+              ),
+              OutlinedButton(
+                onPressed: state.jobs.any((job) => job.isPaused)
+                    ? ref.read(localAsrProvider.notifier).resumeAllJobs
+                    : null,
+                child: const Text('全部继续'),
+              ),
+              OutlinedButton(
+                onPressed:
+                    state.jobs.any(
+                      (job) => job.stage == 'queued' || job.isPaused,
+                    )
+                    ? ref.read(localAsrProvider.notifier).cancelPendingJobs
+                    : null,
+                child: const Text('取消待处理'),
+              ),
+            ],
+          ),
           if (state.jobs.any((j) => !j.isActive))
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -596,6 +642,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     final model = state.modelStatus;
     final settings = state.settings;
     final supported = runtime.supported;
+    final activeBuiltin = !model.models.any(
+      (entry) => entry.id == model.modelId && !entry.builtin,
+    );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
@@ -634,189 +683,232 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 '50 Hz 3 通道 Stereo PCEN + 单线程 CPU ONNX Runtime，支持贴耳气音召回、湿润舔耳/口腔音抑噪、≤8s 声谷切分及主导耳智能单声道提取。',
                 style: TextStyle(color: p.muted, fontSize: 12.5, height: 1.45),
               ),
+              const SizedBox(height: 8),
+              Text(
+                model.vadCustomInstalled ? '正在使用自定义 VAD' : '正在使用内置 V3CrnnVad',
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed:
+                        supported && !_modelCommandBusy && !model.downloading
+                        ? () => _runModelCommand(notifier.importCustomVadModel)
+                        : null,
+                    child: const Text('导入自定义 VAD (.onnx)'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        supported &&
+                            !_modelCommandBusy &&
+                            model.vadCustomInstalled
+                        ? () => _resetVad(notifier)
+                        : null,
+                    child: const Text('恢复内置 VAD'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        _modelManager(p, state),
         const SizedBox(height: 12),
 
-        // 2. Qwen3-ASR-0.6B-JA-Anime-Galgame-Q8_0 model card
-        FlatSectionCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.smart_toy_outlined, color: p.accent, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      model.displayName,
-                      style: TextStyle(
-                        color: p.text,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
+        if (activeBuiltin) ...[
+          FlatSectionCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.smart_toy_outlined, color: p.accent, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        model.displayName,
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  FlatBadgePill(
-                    label: model.installed ? '已校验就绪' : '未安装',
-                    color: (model.installed ? p.green : p.orange).withValues(
-                      alpha: 0.14,
+                    FlatBadgePill(
+                      label: model.installed ? '已校验就绪' : '未安装',
+                      color: (model.installed ? p.green : p.orange).withValues(
+                        alpha: 0.14,
+                      ),
+                      textColor: model.installed ? p.green : p.orange,
                     ),
-                    textColor: model.installed ? p.green : p.orange,
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _fileRow(p, '主模型 GGUF', model.mainFile),
+                const SizedBox(height: 6),
+                _fileRow(p, '音频编码器 mmproj', model.mmprojFile),
+                if (model.downloading) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: model.downloadProgress.clamp(0.0, 1.0),
+                      minHeight: 6,
+                      backgroundColor: p.surface2,
+                      valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '正在下载 ${model.currentFile ?? ''} · ${(model.downloadedBytes / 1048576).toStringAsFixed(1)} / ${(model.totalBytes / 1048576).toStringAsFixed(1)} MB (${(model.downloadProgress * 100).toStringAsFixed(1)}%)',
+                    style: TextStyle(color: p.muted, fontSize: 12),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              _fileRow(p, '主模型 GGUF', model.mainFile),
-              const SizedBox(height: 6),
-              _fileRow(p, '音频编码器 mmproj', model.mmprojFile),
-              if (model.downloading) ...[
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    value: model.downloadProgress.clamp(0.0, 1.0),
-                    minHeight: 6,
-                    backgroundColor: p.surface2,
-                    valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                if (model.error != null && model.error!.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    model.error!,
+                    style: TextStyle(color: p.red, fontSize: 12),
                   ),
-                ),
-                const SizedBox(height: 6),
+                ],
+                const SizedBox(height: 12),
                 Text(
-                  '正在下载 ${model.currentFile ?? ''} · ${(model.downloadedBytes / 1048576).toStringAsFixed(1)} / ${(model.totalBytes / 1048576).toStringAsFixed(1)} MB (${(model.downloadProgress * 100).toStringAsFixed(1)}%)',
+                  '下载源 / 镜像',
                   style: TextStyle(color: p.muted, fontSize: 12),
                 ),
-              ],
-              if (model.error != null && model.error!.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  model.error!,
-                  style: TextStyle(color: p.red, fontSize: 12),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Text('下载源 / 镜像', style: TextStyle(color: p.muted, fontSize: 12)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _choicePill(
-                    p,
-                    label: 'Hugging Face',
-                    selected: settings.mirrorMode == 'huggingface',
-                    onTap: supported
-                        ? () => notifier.updateSettings(
-                            settings.copyWith(mirrorMode: 'huggingface'),
-                          )
-                        : null,
-                  ),
-                  _choicePill(
-                    p,
-                    label: 'HF Mirror (国内镜像)',
-                    selected: settings.mirrorMode == 'hf_mirror',
-                    onTap: supported
-                        ? () => notifier.updateSettings(
-                            settings.copyWith(mirrorMode: 'hf_mirror'),
-                          )
-                        : null,
-                  ),
-                  _choicePill(
-                    p,
-                    label: '自定义地址',
-                    selected: settings.mirrorMode == 'custom',
-                    onTap: supported
-                        ? () => notifier.updateSettings(
-                            settings.copyWith(mirrorMode: 'custom'),
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-              if (settings.mirrorMode == 'custom') ...[
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _customMirrorController,
-                  style: TextStyle(color: p.text, fontSize: 13),
-                  decoration: InputDecoration(
-                    hintText: 'https://example.com/gguf-mirror/',
-                    hintStyle: TextStyle(color: p.dim, fontSize: 12.5),
-                    filled: true,
-                    fillColor: p.surface2,
-                    isDense: true,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: p.border),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide(color: p.border),
-                    ),
-                  ),
-                  onSubmitted: (value) => notifier.updateSettings(
-                    settings.copyWith(customBaseUrl: value.trim()),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (model.downloading)
-                    OutlinedButton.icon(
-                      onPressed: supported
-                          ? notifier.cancelModelDownload
-                          : null,
-                      icon: Icon(Icons.stop, size: 16, color: p.red),
-                      label: Text('取消下载', style: TextStyle(color: p.red)),
-                    )
-                  else
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: p.accent,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                      ),
-                      onPressed: supported && !model.installed
-                          ? () => notifier.startModelDownload(
-                              mirrorMode: settings.mirrorMode,
-                              customBaseUrl: settings.mirrorMode == 'custom'
-                                  ? _customMirrorController.text.trim()
-                                  : null,
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _choicePill(
+                      p,
+                      label: 'Hugging Face',
+                      selected: settings.mirrorMode == 'huggingface',
+                      onTap: supported
+                          ? () => notifier.updateSettings(
+                              settings.copyWith(mirrorMode: 'huggingface'),
                             )
                           : null,
-                      icon: const Icon(Icons.download, size: 16),
-                      label: Text(model.installed ? '模型已安装' : '下载并校验 (854 MB)'),
                     ),
-                  OutlinedButton.icon(
-                    onPressed: supported && !model.downloading
-                        ? () => notifier.importModelFile('main')
-                        : null,
-                    icon: const Icon(Icons.folder_open, size: 16),
-                    label: const Text('导入主模型'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: supported && !model.downloading
-                        ? () => notifier.importModelFile('mmproj')
-                        : null,
-                    icon: const Icon(Icons.folder_open, size: 16),
-                    label: const Text('导入 mmproj'),
-                  ),
-                  if (model.installed)
-                    TextButton.icon(
-                      onPressed: supported ? notifier.deleteModel : null,
-                      icon: Icon(Icons.delete_outline, size: 16, color: p.red),
-                      label: Text('删除模型', style: TextStyle(color: p.red)),
+                    _choicePill(
+                      p,
+                      label: 'HF Mirror (国内镜像)',
+                      selected: settings.mirrorMode == 'hf_mirror',
+                      onTap: supported
+                          ? () => notifier.updateSettings(
+                              settings.copyWith(mirrorMode: 'hf_mirror'),
+                            )
+                          : null,
                     ),
+                    _choicePill(
+                      p,
+                      label: '自定义地址',
+                      selected: settings.mirrorMode == 'custom',
+                      onTap: supported
+                          ? () => notifier.updateSettings(
+                              settings.copyWith(mirrorMode: 'custom'),
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
+                if (settings.mirrorMode == 'custom') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _customMirrorController,
+                    style: TextStyle(color: p.text, fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: 'https://example.com/gguf-mirror/',
+                      hintStyle: TextStyle(color: p.dim, fontSize: 12.5),
+                      filled: true,
+                      fillColor: p.surface2,
+                      isDense: true,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: p.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: p.border),
+                      ),
+                    ),
+                    onSubmitted: (value) => notifier.updateSettings(
+                      settings.copyWith(customBaseUrl: value.trim()),
+                    ),
+                  ),
                 ],
-              ),
-            ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (model.downloading)
+                      OutlinedButton.icon(
+                        onPressed: supported
+                            ? notifier.cancelModelDownload
+                            : null,
+                        icon: Icon(Icons.stop, size: 16, color: p.red),
+                        label: Text('取消下载', style: TextStyle(color: p.red)),
+                      )
+                    else
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: p.accent,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                        ),
+                        onPressed:
+                            supported && !_modelCommandBusy && !model.installed
+                            ? () => notifier.startModelDownload(
+                                mirrorMode: settings.mirrorMode,
+                                customBaseUrl: settings.mirrorMode == 'custom'
+                                    ? _customMirrorController.text.trim()
+                                    : null,
+                              )
+                            : null,
+                        icon: const Icon(Icons.download, size: 16),
+                        label: Text(model.installed ? '模型已安装' : '下载并校验'),
+                      ),
+                    OutlinedButton.icon(
+                      onPressed:
+                          supported && !_modelCommandBusy && !model.downloading
+                          ? () => _runModelCommand(
+                              () => notifier.importModelFile('main'),
+                            )
+                          : null,
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      label: const Text('导入主模型'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: supported && !model.downloading
+                          ? () => _runModelCommand(
+                              () => notifier.importModelFile('mmproj'),
+                            )
+                          : null,
+                      icon: const Icon(Icons.folder_open, size: 16),
+                      label: const Text('导入 mmproj'),
+                    ),
+                    if (model.installed)
+                      TextButton.icon(
+                        onPressed: supported && !_modelCommandBusy
+                            ? () => _deleteModel(notifier, model.displayName)
+                            : null,
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 16,
+                          color: p.red,
+                        ),
+                        label: Text('删除模型', style: TextStyle(color: p.red)),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
+          const SizedBox(height: 12),
+        ],
 
         // 3. Hardware & Flavor backend card
         FlatSectionCard(
@@ -963,7 +1055,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   Icon(Icons.speed, color: p.accent, size: 20),
                   const SizedBox(width: 8),
                   Text(
-                    '性能预设与 RTF 失控预警',
+                    '推理性能预设',
                     style: TextStyle(
                       color: p.text,
                       fontSize: 14.5,
@@ -1009,113 +1101,26 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           )
                         : null,
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  'RTF 失控预警与断点重载',
-                  style: TextStyle(color: p.text, fontSize: 13.5),
-                ),
-                subtitle: Text(
-                  '连续 3 次超过阈值自动扣留异常文本并重启 llama-server 重试',
-                  style: TextStyle(color: p.muted, fontSize: 12),
-                ),
-                value: settings.rtfWatchdogEnabled,
-                onChanged: supported
-                    ? (val) => notifier.updateSettings(
-                        settings.copyWith(rtfWatchdogEnabled: val),
-                      )
-                    : null,
-              ),
-              if (settings.rtfWatchdogEnabled) ...[
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    _choicePill(
-                      p,
-                      label: '自动 (3×中位数 + 1s)',
-                      selected: settings.rtfManualLimit == null,
-                      onTap: supported
-                          ? () => notifier.updateSettings(
-                              settings.copyWith(clearRtfManualLimit: true),
-                            )
-                          : null,
-                    ),
-                    _choicePill(
-                      p,
-                      label: '手动阈值',
-                      selected: settings.rtfManualLimit != null,
-                      onTap: supported
-                          ? () {
-                              final parsed =
-                                  double.tryParse(_manualRtfController.text) ??
-                                  1.5;
-                              _manualRtfController.text = parsed
-                                  .toStringAsFixed(2);
-                              notifier.updateSettings(
-                                settings.copyWith(
-                                  rtfManualLimit: parsed > 0 ? parsed : 1.5,
-                                ),
-                              );
-                            }
-                          : null,
-                    ),
-                  ],
-                ),
-                if (settings.rtfManualLimit != null) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _manualRtfController,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          style: TextStyle(color: p.text, fontSize: 13),
-                          decoration: InputDecoration(
-                            labelText: 'RTF 上限（正数）',
-                            labelStyle: TextStyle(color: p.muted, fontSize: 12),
-                            filled: true,
-                            fillColor: p.surface2,
-                            isDense: true,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(color: p.border),
+                  _choicePill(
+                    p,
+                    label: '双小核后台静默',
+                    selected: settings.performancePreset == 'silent_background',
+                    onTap: supported
+                        ? () => notifier.updateSettings(
+                            settings.copyWith(
+                              performancePreset: 'silent_background',
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: supported
-                            ? () {
-                                final v = double.tryParse(
-                                  _manualRtfController.text.trim(),
-                                );
-                                if (v == null || !v.isFinite || v <= 0) {
-                                  SnackBarUtil.showError(
-                                    context,
-                                    '请输入大于 0 的有限正数',
-                                  );
-                                  return;
-                                }
-                                notifier.updateSettings(
-                                  settings.copyWith(rtfManualLimit: v),
-                                );
-                                SnackBarUtil.showSuccess(context, 'RTF 阈值已保存');
-                              }
-                            : null,
-                        child: const Text('保存'),
-                      ),
-                    ],
+                          )
+                        : null,
                   ),
                 ],
-              ],
-              Divider(color: p.border, height: 22),
+              ),
+              if (settings.performancePreset == 'silent_background')
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('预设默认 2小核taskset + nice=10 + 静默通知，骁龙仍保留HTP0'),
+                ),
+              const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
@@ -1133,12 +1138,303 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                       )
                     : null,
               ),
+              if (_hasExpertOverrides(settings)) ...[
+                const SizedBox(height: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const LocalAsrExpertSettingsScreen(),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        Icon(Icons.tune_outlined, size: 14, color: p.accent),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '已启用高级推理参数覆盖 · 点击调整',
+                            style: TextStyle(color: p.accent, fontSize: 12),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right, size: 16, color: p.accent),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
       ],
     );
   }
+
+  Future<void> _runModelCommand(Future<void> Function() action) async {
+    if (_modelCommandBusy) return;
+    setState(() => _modelCommandBusy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _modelCommandBusy = false);
+    }
+  }
+
+  Future<bool> _confirmModelChange(String title, String confirmLabel) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(confirmLabel),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _deleteModel(
+    LocalAsrNotifier notifier,
+    String name, {
+    String? id,
+  }) async {
+    if (await _confirmModelChange('删除模型「$name」？', '删除') && mounted) {
+      await _runModelCommand(
+        id == null
+            ? notifier.deleteModel
+            : () => notifier.deleteCustomModel(id),
+      );
+    }
+  }
+
+  Future<void> _resetVad(LocalAsrNotifier notifier) async {
+    if (await _confirmModelChange('恢复内置 VAD 并移除自定义文件？', '恢复') && mounted) {
+      await _runModelCommand(notifier.resetVadModel);
+    }
+  }
+
+  Future<void> _createModel(LocalAsrNotifier notifier) async {
+    final form = GlobalKey<FormState>();
+    var name = '';
+    var format = 'gguf';
+    var prompt = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('添加自定义 ASR 模型'),
+          content: SingleChildScrollView(
+            child: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    decoration: const InputDecoration(labelText: '模型名称'),
+                    onChanged: (value) => name = value.trim(),
+                    validator: (_) => name.isEmpty ? '请输入模型名称' : null,
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: format,
+                    decoration: const InputDecoration(labelText: '模型格式'),
+                    items: const [
+                      DropdownMenuItem(value: 'gguf', child: Text('GGUF')),
+                      DropdownMenuItem(value: 'onnx', child: Text('ONNX')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setDialogState(() => format = value);
+                    },
+                  ),
+                  if (format == 'gguf')
+                    TextFormField(
+                      decoration: const InputDecoration(labelText: '推理提示词（可选）'),
+                      initialValue: prompt,
+                      onChanged: (value) => prompt = value,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (form.currentState?.validate() ?? false) {
+                  Navigator.pop(context, true);
+                }
+              },
+              child: const Text('添加'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && confirmed == true) {
+      await _runModelCommand(
+        () => notifier.createCustomModel(
+          displayName: name,
+          format: format,
+          customPrompt: format == 'gguf' ? prompt.trim() : null,
+        ),
+      );
+    }
+  }
+
+  Widget _modelManager(KikoNextPalette p, LocalAsrState state) {
+    final notifier = ref.read(localAsrProvider.notifier);
+    final model = state.modelStatus;
+    final enabled =
+        state.runtimeInfo.supported && !_modelCommandBusy && !model.downloading;
+    return FlatSectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('ASR 模型管理', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 10),
+          Column(
+            children: [
+              for (final entry in model.models)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: enabled && entry.id != model.modelId
+                        ? () => _runModelCommand(
+                            () => notifier.selectModel(entry.id),
+                          )
+                        : null,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: entry.id == model.modelId
+                            ? p.accent.withValues(alpha: 0.10)
+                            : p.surface2,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: entry.id == model.modelId
+                              ? p.accent
+                              : p.border,
+                          width: 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            entry.id == model.modelId
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: entry.id == model.modelId
+                                ? p.accent
+                                : p.muted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  entry.displayName,
+                                  style: TextStyle(
+                                    color: p.text,
+                                    fontSize: 13.5,
+                                    fontWeight: entry.id == model.modelId
+                                        ? FontWeight.w700
+                                        : FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  entry.format.toUpperCase(),
+                                  style: TextStyle(color: p.muted, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FlatBadgePill(
+                            label: entry.installed ? '已安装' : '待安装',
+                            color: (entry.installed ? p.green : p.orange)
+                                .withValues(alpha: 0.14),
+                            textColor: entry.installed ? p.green : p.orange,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          TextButton.icon(
+            onPressed: enabled ? () => _createModel(notifier) : null,
+            icon: const Icon(Icons.add),
+            label: const Text('添加自定义 GGUF / ONNX'),
+          ),
+          if (_modelCommandBusy) const LinearProgressIndicator(),
+          for (final entry in model.models.where((entry) => !entry.builtin))
+            ExpansionTile(
+              key: ValueKey(entry.id),
+              tilePadding: EdgeInsets.zero,
+              title: Text(entry.displayName),
+              subtitle: Text(entry.format.toUpperCase()),
+              children: [
+                if (entry.mainFile case final file?) _fileRow(p, '主模型', file),
+                if (entry.mmprojFile case final file?)
+                  _fileRow(p, '音频编码器', file),
+                if (entry.tokensFile case final file?) _fileRow(p, '词表', file),
+                if (entry.cmvnFile case final file?) _fileRow(p, 'CMVN', file),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final kind
+                        in entry.format == 'onnx'
+                            ? const ['onnx', 'tokens', 'cmvn']
+                            : const ['main', 'mmproj'])
+                      OutlinedButton(
+                        onPressed: enabled
+                            ? () => _runModelCommand(
+                                () => notifier.importCustomModelFile(
+                                  entry.id,
+                                  kind,
+                                ),
+                              )
+                            : null,
+                        child: Text('导入 $kind'),
+                      ),
+                    TextButton(
+                      onPressed: enabled
+                          ? () => _deleteModel(
+                              notifier,
+                              entry.displayName,
+                              id: entry.id,
+                            )
+                          : null,
+                      child: const Text('删除自定义模型'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
 
   Widget _buildLogsTab(KikoNextPalette p, LocalAsrState state) {
     final notifier = ref.read(localAsrProvider.notifier);
@@ -1347,4 +1643,505 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     final sec = (totalSec % 60).toString().padLeft(2, '0');
     return '$min:$sec';
   }
+}
+
+bool _hasExpertOverrides(LocalAsrSettings s) =>
+    s.cpuAffinityMode != 'auto' ||
+    s.customThreads != null ||
+    s.customNice != null ||
+    s.customBulkGapMillis != null ||
+    s.batchSize != 512 ||
+    s.ubatchSize != null ||
+    s.contextSize != 2048 ||
+    s.maxTokens != 256 ||
+    s.idleUnloadMinutes != 5 ||
+    !s.rtfWatchdogEnabled ||
+    s.rtfManualLimit != null;
+
+class LocalAsrExpertSettingsScreen extends ConsumerWidget {
+  const LocalAsrExpertSettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.kikoPalette;
+    final state = ref.watch(localAsrProvider);
+    final settings = state.settings;
+    final topology = state.runtimeInfo.cpuTopology;
+    final notifier = ref.read(localAsrProvider.notifier);
+    final enabled = state.runtimeInfo.supported;
+    final manualCores = settings.cpuAffinityMode == 'custom_cores';
+    final manualMask = settings.cpuAffinityMode == 'custom_mask';
+    const modes = {
+      'auto': '不绑定',
+      'little_2': '自动双小核',
+      'little_all': '全部小核',
+      'custom_cores': '手动选核',
+      'custom_mask': '十六进制掩码',
+    };
+
+    return Scaffold(
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        backgroundColor: p.bg,
+        elevation: 0,
+        title: Text(
+          '推理高级设置',
+          style: TextStyle(
+            color: p.text,
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: enabled && _hasExpertOverrides(settings)
+                ? () => _resetDefaults(context, notifier)
+                : null,
+            child: const Text('恢复默认'),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        children: [
+          FlatSectionCard(
+            color: p.surface2,
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, color: p.accent, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '仅建议进阶用户调整。留空参数将自动沿用性能预设，修改后将在下次推理或重载模型时生效。',
+                    style: TextStyle(color: p.muted, fontSize: 12, height: 1.45),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 1. CPU Affinity & Scheduling
+          FlatSectionCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CPU 亲和性与调度',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final mode in modes.entries)
+                      ChoiceChip(
+                        label: Text(mode.value),
+                        selected: settings.cpuAffinityMode == mode.key,
+                        onSelected: enabled
+                            ? (_) => notifier.patchSettings({
+                                'cpuAffinityMode': mode.key,
+                              })
+                            : null,
+                      ),
+                  ],
+                ),
+                if (settings.cpuAffinityMode == 'auto' &&
+                    settings.performancePreset == 'silent_background') ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '后台静默预设自动绑定两个小核',
+                    style: TextStyle(color: p.muted, fontSize: 12),
+                  ),
+                ],
+                if (!topology.tasksetAvailable && enabled) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '设备未提供 taskset',
+                    style: TextStyle(color: p.orange, fontSize: 12),
+                  ),
+                ],
+                if (state.runtimeInfo.activeAffinityMask case final mask?) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '当前生效掩码 $mask',
+                    style: TextStyle(color: p.muted, fontSize: 12),
+                  ),
+                ],
+                if (topology.cores.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final core in topology.cores)
+                        FilterChip(
+                          label: Text(_coreLabel(core)),
+                          selected:
+                              manualCores &&
+                              settings.customCpuCores.contains(core.id),
+                          onSelected: enabled && manualCores && core.allowed
+                              ? (selected) {
+                                  final cores = {
+                                    ...ref
+                                        .read(localAsrProvider)
+                                        .settings
+                                        .customCpuCores,
+                                  };
+                                  if (selected) {
+                                    cores.add(core.id);
+                                  } else {
+                                    cores.remove(core.id);
+                                  }
+                                  notifier.patchSettings({
+                                    'customCpuCores': cores.toList()..sort(),
+                                  });
+                                }
+                              : null,
+                        ),
+                    ],
+                  ),
+                ],
+                if (manualMask)
+                  _settingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'customCpuMask',
+                    label: '十六进制 CPU 掩码',
+                    value: settings.customCpuMask,
+                    fallback: '未设置',
+                    enabled: enabled,
+                    parse: (value) {
+                      if (value.isEmpty) return null;
+                      if (value.length > 16386 ||
+                          !RegExp(
+                            r'^(?:0[xX])?[0-9a-fA-F]+$',
+                          ).hasMatch(value)) {
+                        throw const FormatException('请输入十六进制掩码，例如 0x3');
+                      }
+                      return value;
+                    },
+                  ),
+                const Divider(),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'customThreads',
+                  label: '线程数',
+                  value: settings.customThreads,
+                  min: 1,
+                  max: 16,
+                  optional: true,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'customNice',
+                  label: '进程优先级 (nice)',
+                  value: settings.customNice,
+                  min: 0,
+                  max: 19,
+                  optional: true,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'customBulkGapMillis',
+                  label: '批量任务间隔（毫秒）',
+                  value: settings.customBulkGapMillis,
+                  min: 0,
+                  max: 5000,
+                  optional: true,
+                  enabled: enabled,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 2. Decoding & Memory Params
+          FlatSectionCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '解码与内存参数',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'batchSize',
+                  label: '批大小 (batchSize)',
+                  value: settings.batchSize,
+                  min: 64,
+                  max: 2048,
+                  optional: false,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'ubatchSize',
+                  label: '微批大小 (ubatchSize)',
+                  value: settings.ubatchSize,
+                  min: 32,
+                  max: 1024,
+                  optional: true,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'contextSize',
+                  label: '上下文长度',
+                  value: settings.contextSize,
+                  min: 512,
+                  max: 8192,
+                  optional: false,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'maxTokens',
+                  label: '最大输出 token 数',
+                  value: settings.maxTokens,
+                  min: 32,
+                  max: 1024,
+                  optional: false,
+                  enabled: enabled,
+                ),
+                _intSettingTile(
+                  context: context,
+                  ref: ref,
+                  keyName: 'idleUnloadMinutes',
+                  label: '闲置卸载（分钟，0 为关闭）',
+                  value: settings.idleUnloadMinutes,
+                  min: 0,
+                  max: 2147483647,
+                  optional: false,
+                  enabled: enabled,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // 3. Stability Protection
+          FlatSectionCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '稳定性保护',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('RTF 失控预警与断点重载'),
+                  subtitle: const Text('连续 3 次超过阈值时重启推理并重试'),
+                  value: settings.rtfWatchdogEnabled,
+                  onChanged: enabled
+                      ? (value) =>
+                            notifier.patchSettings({'rtfWatchdogEnabled': value})
+                      : null,
+                ),
+                if (settings.rtfWatchdogEnabled)
+                  _settingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'rtfManualLimit',
+                    label: 'RTF 上限',
+                    value: settings.rtfManualLimit,
+                    fallback: '自动（3×中位数 + 1 秒）',
+                    enabled: enabled,
+                    parse: (text) {
+                      if (text.isEmpty) return null;
+                      final value = double.tryParse(text);
+                      if (value == null || !value.isFinite || value <= 0) {
+                        throw const FormatException('请输入大于 0 的有限正数');
+                      }
+                      return value;
+                    },
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resetDefaults(
+    BuildContext context,
+    LocalAsrNotifier notifier,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('恢复默认高级推理参数？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('恢复默认'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await notifier.patchSettings({
+        'cpuAffinityMode': 'auto',
+        'customCpuCores': <int>[],
+        'customCpuMask': null,
+        'customThreads': null,
+        'batchSize': 512,
+        'ubatchSize': null,
+        'contextSize': 2048,
+        'maxTokens': 256,
+        'customNice': null,
+        'customBulkGapMillis': null,
+        'idleUnloadMinutes': 5,
+        'rtfWatchdogEnabled': true,
+        'rtfManualLimit': null,
+      });
+    }
+  }
+
+  String _coreLabel(CpuCoreInfo core) {
+    final cluster = switch (core.cluster) {
+      'little' => '小核',
+      'medium' => '中核',
+      'big' => '大核',
+      _ => core.cluster,
+    };
+    final mhz = core.maxFreqKhz ~/ 1000;
+    final frequency = mhz > 0 ? ' · $mhz MHz' : '';
+    return 'CPU ${core.id} $cluster$frequency';
+  }
+
+  Widget _intSettingTile({
+    required BuildContext context,
+    required WidgetRef ref,
+    required String keyName,
+    required String label,
+    required int? value,
+    required int min,
+    required int max,
+    required bool optional,
+    required bool enabled,
+  }) => _settingTile(
+    context: context,
+    ref: ref,
+    keyName: keyName,
+    label: label,
+    value: value,
+    enabled: enabled,
+    keyboardType: TextInputType.number,
+    parse: (text) {
+      if (text.isEmpty && optional) return null;
+      final parsed = int.tryParse(text);
+      if (parsed == null || parsed < min || parsed > max) {
+        throw FormatException('请输入 $min 到 $max 之间的整数');
+      }
+      return parsed;
+    },
+  );
+
+  Widget _settingTile({
+    required BuildContext context,
+    required WidgetRef ref,
+    required String keyName,
+    required String label,
+    required Object? value,
+    required bool enabled,
+    required Object? Function(String) parse,
+    String fallback = '使用预设',
+    TextInputType? keyboardType,
+  }) => ListTile(
+    dense: true,
+    contentPadding: EdgeInsets.zero,
+    title: Text(label),
+    subtitle: Text(value?.toString() ?? fallback),
+    trailing: const Icon(Icons.edit_outlined, size: 18),
+    onTap: enabled
+        ? () async {
+            final form = GlobalKey<FormState>();
+            var text = value?.toString() ?? '';
+            Object? parsed;
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (context) => AlertDialog(
+                title: Text(label),
+                content: Form(
+                  key: form,
+                  child: TextFormField(
+                    autofocus: true,
+                    initialValue: text,
+                    keyboardType: keyboardType,
+                    decoration: InputDecoration(hintText: fallback),
+                    onChanged: (value) => text = value.trim(),
+                    validator: (_) {
+                      try {
+                        parsed = parse(text);
+                        return null;
+                      } on FormatException catch (error) {
+                        return error.message;
+                      }
+                    },
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () {
+                      if (form.currentState?.validate() ?? false) {
+                        Navigator.pop(context, true);
+                      }
+                    },
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed == true) {
+              await ref.read(localAsrProvider.notifier).patchSettings({
+                keyName: parsed,
+              });
+            }
+          }
+        : null,
+  );
 }

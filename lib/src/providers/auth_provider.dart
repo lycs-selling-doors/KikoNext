@@ -1,31 +1,34 @@
 import 'dart:convert';
-import 'package:dio/dio.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:equatable/equatable.dart';
 
-import '../models/user.dart';
+import 'package:dio/dio.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../models/account.dart';
-import '../services/kikoeru_api_service.dart';
-import '../services/storage_service.dart';
+import '../models/user.dart';
 import '../services/account_database.dart';
+import '../services/kikoeru_api_service.dart';
 import '../services/log_service.dart';
+import '../services/storage_service.dart';
 import '../utils/server_utils.dart';
 
 final _log = LogService.instance;
 
-// Kikoeru API Service Provider
 final kikoeruApiServiceProvider = Provider<KikoeruApiService>((ref) {
   return KikoeruApiService();
 });
 
-// Auth state
 class AuthState extends Equatable {
+  static const _unchanged = Object();
+
   final User? currentUser;
   final String? token;
   final String? host;
   final bool isLoading;
   final String? error;
   final bool isLoggedIn;
+  final AccountAuthMode authMode;
+  final String? siteLabel;
 
   const AuthState({
     this.currentUser,
@@ -34,7 +37,11 @@ class AuthState extends Equatable {
     this.isLoading = false,
     this.error,
     this.isLoggedIn = false,
+    this.authMode = AccountAuthMode.credentials,
+    this.siteLabel,
   });
+
+  bool get isAuthenticated => isLoggedIn;
 
   AuthState copyWith({
     User? currentUser,
@@ -43,6 +50,8 @@ class AuthState extends Equatable {
     bool? isLoading,
     String? error,
     bool? isLoggedIn,
+    AccountAuthMode? authMode,
+    Object? siteLabel = _unchanged,
   }) {
     return AuthState(
       currentUser: currentUser ?? this.currentUser,
@@ -51,159 +60,131 @@ class AuthState extends Equatable {
       isLoading: isLoading ?? this.isLoading,
       error: error,
       isLoggedIn: isLoggedIn ?? this.isLoggedIn,
+      authMode: authMode ?? this.authMode,
+      siteLabel: identical(siteLabel, _unchanged)
+          ? this.siteLabel
+          : siteLabel as String?,
     );
   }
 
   @override
-  List<Object?> get props =>
-      [currentUser, token, host, isLoading, error, isLoggedIn];
+  List<Object?> get props => [
+        currentUser,
+        token,
+        host,
+        isLoading,
+        error,
+        isLoggedIn,
+        authMode,
+        siteLabel,
+      ];
 }
 
-// Auth notifier
 class AuthNotifier extends StateNotifier<AuthState> {
+  static const _sessionKeys = [
+    'auth_token',
+    'server_host',
+    'current_user',
+    'server_cookie',
+  ];
+
   final KikoeruApiService _apiService;
+  final AccountDatabase _accounts = AccountDatabase.instance;
+  late Future<void> _sessionOperations;
 
   AuthNotifier(this._apiService) : super(const AuthState()) {
-    _loadCurrentUser();
+    _sessionOperations = _loadCurrentUser();
+  }
+
+  Future<T> _runSessionOperation<T>(Future<T> Function() operation) {
+    final result = _sessionOperations.then((_) => operation());
+    _sessionOperations = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
   }
 
   Future<void> _loadCurrentUser() async {
+    Account? activeAccount;
     try {
-      _log.captureOutput('[Auth] Loading current user...');
-
-      // First try to load from storage (faster)
-      final token = StorageService.getString('auth_token');
-      final host = StorageService.getString('server_host');
-      final userJson = StorageService.getMap('current_user');
-
-      _log.captureOutput(
-          '[Auth] Stored token: ${token != null ? "exists" : "null"}');
-      _log.captureOutput('[Auth] Stored host: $host');
-
-      if (token != null && host != null) {
-        _apiService.init(token, host);
-
-        User? user;
-        if (userJson != null) {
-          user = User.fromJson(userJson);
-          _log.captureOutput('[Auth] Loaded user from storage: ${user.name}');
-        }
-
-        state = state.copyWith(
-          token: token,
-          host: host,
-          currentUser: user,
-          isLoggedIn: true,
-        );
-
-        // Validate token by fetching user info
-        try {
-          _log.captureOutput('[Auth] Validating token...');
-          await _refreshUserInfo();
-          _log.captureOutput(
-              '[Auth] Token is valid, user logged in successfully');
-          return; // Token is valid, we're done
-        } catch (e) {
-          _log.captureOutput('[Auth] Token validation failed: $e');
-          // Token is invalid, try to re-login with saved account
-        }
-      }
-
-      // If no valid token, try to load from database and re-login
-      _log.captureOutput('[Auth] Checking database for active account...');
-      final activeAccount = await AccountDatabase.instance.getActiveAccount();
-
-      if (activeAccount != null) {
-        // Silently re-login with saved credentials
-        _log.captureOutput(
-            '[Auth] Found active account in database: ${activeAccount.username}');
-        _log.captureOutput('[Auth] Re-logging in with saved account...');
-
-        _apiService.init('', activeAccount.host);
-
-        final success = await login(
-          activeAccount.username,
-          activeAccount.password,
-          activeAccount.host,
-          activeAccount.serverCookie,
-          silent: true, // Don't show loading state
-        );
-
-        if (success) {
-          _log.captureOutput('[Auth] Re-login successful');
-          return;
-        } else {
-          _log.captureOutput(
-              '[Auth] Re-login failed due to network or server issue');
-          // 网络问题导致登录失败，但我们有缓存的账户信息
-          // 允许用户以离线模式进入应用（可以使用本地下载内容）
-          _log.captureOutput(
-              '[Auth] Entering offline mode with cached account');
-
-          // 使用缓存的账户信息设置基本状态
-          _apiService.init('', activeAccount.host);
-
-          state = state.copyWith(
-            currentUser: User(
-              name: activeAccount.username,
-              group: 'guest',
-              loggedIn: false, // 标记为未完全登录（离线模式）
-              host: activeAccount.host,
-              password: activeAccount.password,
-              token: '',
-              lastUpdateTime: DateTime.now(),
-            ),
-            host: activeAccount.host,
-            token: '',
-            isLoggedIn: false, // 离线模式
-            error: '网络连接失败，以离线模式启动',
-          );
-
-          _log.captureOutput('[Auth] Offline mode activated');
-          return;
-        }
-      } else {
-        _log.captureOutput('[Auth] No active account found in database');
-      }
-
-      // If all fails, logout
-      _log.captureOutput('[Auth] No valid authentication found, logging out');
-      await logout();
+      activeAccount = await _accounts.getActiveAccount();
     } catch (e) {
-      _log.captureOutput('[Auth] Failed to load saved auth: $e');
+      _log.captureOutput('[Auth] Failed to load active account: $e');
+    }
 
-      // 在异常情况下，也尝试检查是否有缓存账户
-      try {
-        final activeAccount = await AccountDatabase.instance.getActiveAccount();
-        if (activeAccount != null) {
-          _log.captureOutput(
-              '[Auth] Exception occurred but found cached account, entering offline mode');
+    if (activeAccount?.authMode == AccountAuthMode.noAuth) {
+      final account = activeAccount!;
+      final host = ServerUtils.normalizeServerBaseUrl(account.host);
+      _publishSession(
+          account, _directUser(host, account.siteLabel, account.serverCookie));
+      return;
+    }
 
-          _apiService.init('', activeAccount.host);
-
-          state = state.copyWith(
-            currentUser: User(
-              name: activeAccount.username,
-              group: 'guest',
-              loggedIn: false,
-              host: activeAccount.host,
-              password: activeAccount.password,
-              token: '',
-              lastUpdateTime: DateTime.now(),
-            ),
-            host: activeAccount.host,
-            token: '',
-            isLoggedIn: false,
-            error: '网络连接失败，以离线模式启动',
-          );
-
+    try {
+      final token = StorageService.getString('auth_token');
+      final host = ServerUtils.normalizeServerBaseUrl(
+        StorageService.getString('server_host') ?? '',
+      );
+      final savedUserData = StorageService.getMap('current_user');
+      final savedUser =
+          savedUserData == null ? null : User.fromJson(savedUserData);
+      if (token != null &&
+          token.isNotEmpty &&
+          host.isNotEmpty &&
+          (activeAccount == null ||
+              (ServerUtils.normalizeServerBaseUrl(activeAccount.host) == host &&
+                  (savedUser == null ||
+                      activeAccount.username == savedUser.name)))) {
+        final account = activeAccount ??
+            Account(
+              username: savedUser?.name ?? '',
+              password: savedUser?.password ?? '',
+              host: host,
+              serverCookie: StorageService.getString('server_cookie'),
+              authMode: AccountAuthMode.forCredentials(
+                savedUser?.name ?? '',
+                savedUser?.password ?? '',
+              ),
+            );
+        final client = _apiService.createSessionClient();
+        try {
+          client.init(token, host, serverCookie: account.serverCookie);
+          final user =
+              _authenticatedUser(await client.getUserInfo(), account, token);
+          _publishSession(account, user);
           return;
+        } finally {
+          client.dispose();
         }
-      } catch (dbError) {
-        _log.captureOutput('[Auth] Failed to check database: $dbError');
       }
+    } catch (e) {
+      _log.captureOutput('[Auth] Failed to validate saved session: $e');
+    }
 
-      await logout();
+    if (activeAccount == null) {
+      _apiService.init(null, null);
+      if (mounted) state = const AuthState();
+      return;
+    }
+
+    try {
+      final user = await _requestCredentials(activeAccount);
+      await _commitSession(activeAccount, user);
+    } catch (e) {
+      _log.captureOutput('[Auth] Failed to renew saved session: $e');
+      final host = ServerUtils.normalizeServerBaseUrl(activeAccount.host);
+      _publishSession(
+        activeAccount,
+        User(
+          name: activeAccount.username,
+          group: 'guest',
+          host: host,
+          password: activeAccount.password,
+          token: '',
+          serverCookie: activeAccount.serverCookie,
+          lastUpdateTime: DateTime.now(),
+        ),
+        isLoggedIn: false,
+        error: '网络连接失败，以离线模式启动',
+      );
     }
   }
 
@@ -213,386 +194,364 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String host,
     String? serverCookie, {
     bool silent = false,
+    String? siteLabel,
+  }) =>
+      _runSessionOperation(() => _openCredentials(
+            username,
+            password,
+            host,
+            serverCookie,
+            siteLabel,
+            silent: silent,
+          ));
+
+  Future<bool> register(
+    String username,
+    String password,
+    String host, [
+    String? serverCookie,
+    String? siteLabel,
+  ]) =>
+      _runSessionOperation(() => _openCredentials(
+            username,
+            password,
+            host,
+            serverCookie,
+            siteLabel,
+            register: true,
+          ));
+
+  Future<bool> _openCredentials(
+    String username,
+    String password,
+    String rawHost,
+    String? serverCookie,
+    String? siteLabel, {
+    bool silent = false,
+    bool register = false,
   }) async {
-    if (!silent) {
-      state = state.copyWith(isLoading: true, error: null);
-    }
-
-    if (serverCookie != null && serverCookie.isNotEmpty) {
-      await StorageService.setString('server_cookie', serverCookie);
-    } else {
-      await StorageService.remove('server_cookie');
-    }
-
+    if (!silent && mounted) state = state.copyWith(isLoading: true);
     try {
-      _log.captureOutput(
-          '[Auth] Login attempt - username: $username, host: $host, silent: $silent');
-
-      // 删除主机地址末尾的斜杠，以免请求资源时出现地址错误
-      if (host.endsWith("/")) {
-        host = host.substring(0, host.length - 1);
-      }
-
-      // Initialize API service with empty token first
-      _apiService.init('', host);
-
-      // Attempt login
-      final response = await _apiService.login(username, password, host);
-
-      final token = response['token'] as String?;
-      if (token == null) {
-        throw Exception('No token received from server');
-      }
-
-      _log.captureOutput('[Auth] Login successful, received token');
-
-      // Normalize host URL to include protocol
-      String normalizedHost;
-      if (host.startsWith('http://') || host.startsWith('https://')) {
-        normalizedHost = host;
-      } else {
-        // For remote hosts, use HTTPS; for localhost, use HTTP
-        if (host.contains('localhost') ||
-            host.startsWith('127.0.0.1') ||
-            host.startsWith('192.168.')) {
-          normalizedHost = 'http://$host';
-        } else {
-          normalizedHost = 'https://$host';
-        }
-      }
-
-      _log.captureOutput('[Auth] Normalized host: $normalizedHost');
-
-      // Update API service with real token and normalized host
-      _apiService.init(token, normalizedHost);
-
-      // Get user info from login response or fetch it separately
-      Map<String, dynamic> userInfo;
-      if (response['user'] != null) {
-        // Use user info from login response
-        userInfo = response;
-      } else {
-        // Fetch user info separately
-        userInfo = await _apiService.getUserInfo();
-      }
-
-      final user = User.fromJson(userInfo);
-
-      // For official servers, verify the loggedIn field to ensure proper authentication
-      // For self-hosted servers, skip this check as they may not return this field
-      if (ServerUtils.isOfficialServer(normalizedHost) && !user.loggedIn) {
-        throw Exception('Login failed: User not logged in');
-      }
-
-      // Create complete user object with credentials and token (using normalized host)
-      final authenticatedUser = user.copyWith(
+      final account = Account(
+        username: username,
         password: password,
-        host: normalizedHost,
-        token: token,
+        host: ServerUtils.normalizeServerBaseUrl(rawHost),
         serverCookie: serverCookie,
-        lastUpdateTime: DateTime.now(),
+        authMode: AccountAuthMode.forCredentials(username, password),
+        siteLabel: siteLabel,
       );
-
-      // Save to storage (using normalized host)
-      await StorageService.setString('auth_token', token);
-      await StorageService.setString('server_host', normalizedHost);
-      await StorageService.setMap('current_user', authenticatedUser.toJson());
-
-      // Save or update account in database
-      try {
-        final existingAccounts =
-            await AccountDatabase.instance.getAllAccounts();
-        final existingAccount = existingAccounts.firstWhere(
-          (acc) => acc.username == username && acc.host == normalizedHost,
-          orElse: () => Account(
-            username: username,
-            password: password,
-            host: normalizedHost,
-            serverCookie: serverCookie,
-            isActive: true,
-            createdAt: DateTime.now(),
-          ),
-        );
-
-        if (existingAccount.id != null) {
-          // Update existing account
-          await AccountDatabase.instance.updateAccount(
-            existingAccount.copyWith(
-              password: password,
-              isActive: true,
-              serverCookie: serverCookie,
-              lastUsedAt: DateTime.now(),
-            ),
-          );
-        } else {
-          // Create new account
-          await AccountDatabase.instance.createAccount(
-            Account(
-              username: username,
-              password: password,
-              host: normalizedHost,
-              serverCookie: serverCookie,
-              isActive: true,
-              createdAt: DateTime.now(),
-              lastUsedAt: DateTime.now(),
-            ),
-          );
-        }
-        _log.captureOutput('[Auth] Account saved to database');
-      } catch (e) {
-        _log.captureOutput('[Auth] Failed to save account to database: $e');
-      }
-
-      state = state.copyWith(
-        currentUser: authenticatedUser,
-        token: token,
-        host: normalizedHost,
-        isLoading: false,
-        isLoggedIn: true,
-      );
-
-      _log.captureOutput('[Auth] Login completed, state updated');
+      final user = await _requestCredentials(account, register: register);
+      await _saveAndCommitAccount(account, user);
       return true;
     } catch (e) {
-      _log.captureOutput('[Auth] Login error: $e');
-
-      if (!silent) {
+      _log.captureOutput('[Auth] Authentication failed: $e');
+      if (!silent && mounted) {
         state = state.copyWith(
           isLoading: false,
-          error: 'Login failed: ${e.toString()}',
+          error: register ? _registrationError(e) : 'Login failed: $e',
         );
       }
       return false;
     }
   }
 
-  Future<bool> register(String username, String password, String host,
-      [String? serverCookie]) async {
-    state = state.copyWith(isLoading: true, error: null);
-
-    if (serverCookie != null && serverCookie.isNotEmpty) {
-      await StorageService.setString('server_cookie', serverCookie);
-    } else {
-      await StorageService.remove('server_cookie');
-    }
-
+  Future<User> _requestCredentials(
+    Account account, {
+    bool register = false,
+  }) async {
+    final host = ServerUtils.normalizeServerBaseUrl(account.host);
+    if (host.isEmpty) throw const FormatException('服务器地址不能为空');
+    final client = _apiService.createSessionClient();
     try {
-      // Initialize API service
-      _apiService.init('', host);
-
-      // Attempt registration
-      final response = await _apiService.register(username, password, host);
-
+      client.init('', host, serverCookie: account.serverCookie);
+      final response = register
+          ? await client.register(account.username, account.password, host)
+          : await client.login(account.username, account.password, host);
       final token = response['token'] as String?;
-      if (token == null) {
-        throw Exception('No token received from server');
+      if (token == null || token.isEmpty) {
+        throw StateError('No token received from server');
       }
-
-      // Normalize host URL to include protocol
-      String normalizedHost;
-      if (host.startsWith('http://') || host.startsWith('https://')) {
-        normalizedHost = host;
-      } else {
-        // For remote hosts, use HTTPS; for localhost, use HTTP
-        if (host.contains('localhost') ||
-            host.startsWith('127.0.0.1') ||
-            host.startsWith('192.168.')) {
-          normalizedHost = 'http://$host';
-        } else {
-          normalizedHost = 'https://$host';
-        }
-      }
-
-      // Update API service with token and normalized host
-      _apiService.init(token, normalizedHost);
-
-      // Get user info from registration response or fetch it separately
-      Map<String, dynamic> userInfo;
-      if (response['user'] != null) {
-        // Use user info from registration response
-        userInfo = response;
-      } else {
-        // Fetch user info separately
-        userInfo = await _apiService.getUserInfo();
-      }
-
-      final user = User.fromJson(userInfo);
-
-      // For official servers, verify the loggedIn field to ensure proper authentication
-      // For self-hosted servers, skip this check as they may not return this field
-      if (ServerUtils.isOfficialServer(normalizedHost) && !user.loggedIn) {
-        throw Exception('Registration failed: User not logged in');
-      }
-
-      // Create complete user object with credentials and token (using normalized host)
-      final authenticatedUser = user.copyWith(
-        password: password,
-        host: normalizedHost,
-        token: token,
-        serverCookie: serverCookie,
-        lastUpdateTime: DateTime.now(),
-      );
-
-      // Save to storage (using normalized host)
-      await StorageService.setString('auth_token', token);
-      await StorageService.setString('server_host', normalizedHost);
-      await StorageService.setMap('current_user', authenticatedUser.toJson());
-
-      // Save account to database
-      try {
-        await AccountDatabase.instance.createAccount(
-          Account(
-            username: username,
-            password: password,
-            host: normalizedHost,
-            isActive: true,
-            serverCookie: serverCookie,
-            createdAt: DateTime.now(),
-            lastUsedAt: DateTime.now(),
-          ),
-        );
-        _log.captureOutput('[Auth] Registered account saved to database');
-      } catch (e) {
-        _log.captureOutput(
-            '[Auth] Failed to save registered account to database: $e');
-      }
-
-      state = state.copyWith(
-        currentUser: authenticatedUser,
-        token: token,
-        host: normalizedHost,
-        isLoading: false,
-        isLoggedIn: true,
-      );
-
-      return true;
-    } catch (e) {
-      String errorMessage = 'Registration failed: ${e.toString()}';
-
-      if (e is KikoeruApiException && e.originalError is DioException) {
-        final dioError = e.originalError as DioException;
-        if (dioError.response != null && dioError.response?.statusCode == 403) {
-          final data = dioError.response?.data;
-          if (data is Map && data['error'] != null) {
-            errorMessage = data['error'];
-          } else if (data is String) {
-            try {
-              final json = jsonDecode(data);
-              if (json is Map && json['error'] != null) {
-                errorMessage = json['error'];
-              }
-            } catch (_) {
-              // Ignore json decode error
-            }
-          }
-        }
-      }
-
-      state = state.copyWith(
-        isLoading: false,
-        error: errorMessage,
-      );
-      return false;
+      client.init(token, host, serverCookie: account.serverCookie);
+      final userInfo =
+          response['user'] == null ? await client.getUserInfo() : response;
+      return _authenticatedUser(userInfo, account, token);
+    } finally {
+      client.dispose();
     }
   }
 
-  Future<void> _refreshUserInfo() async {
-    try {
-      final userInfo = await _apiService.getUserInfo();
-      final user = User.fromJson(userInfo);
+  User _authenticatedUser(
+    Map<String, dynamic> userInfo,
+    Account account,
+    String token,
+  ) {
+    final host = ServerUtils.normalizeServerBaseUrl(account.host);
+    final user = User.fromJson(userInfo);
+    if (ServerUtils.isOfficialServer(host) && !user.loggedIn) {
+      throw StateError('User not logged in');
+    }
+    return user.copyWith(
+      host: host,
+      password: account.password,
+      token: token,
+      serverCookie: account.serverCookie,
+      lastUpdateTime: DateTime.now(),
+    );
+  }
 
-      // For official servers, verify the loggedIn field
-      // For self-hosted servers, skip this check as they may not return this field
-      if (ServerUtils.isOfficialServer(state.host) && !user.loggedIn) {
-        throw Exception('User not logged in');
+  String _registrationError(Object error) {
+    final cause = error is KikoeruApiException ? error.originalError : null;
+    if (cause is DioException && cause.response?.statusCode == 403) {
+      var data = cause.response?.data;
+      if (data is String) {
+        try {
+          data = jsonDecode(data);
+        } on FormatException {
+          // Keep the default message for non-JSON responses.
+        }
       }
+      if (data is Map && data['error'] != null) return data['error'].toString();
+    }
+    return 'Registration failed: $error';
+  }
 
+  Future<bool> connectWithoutAuth(
+    String rawHost, {
+    String? siteLabel,
+    String? serverCookie,
+  }) =>
+      _runSessionOperation(() async {
+        if (mounted) state = state.copyWith(isLoading: true);
+        try {
+          final host = await _probeDirectConnection(rawHost, serverCookie);
+          final account = Account(
+            username: '',
+            password: '',
+            host: host,
+            serverCookie: serverCookie,
+            authMode: AccountAuthMode.noAuth,
+            siteLabel: siteLabel?.trim(),
+          );
+          await _saveAndCommitAccount(
+            account,
+            _directUser(host, account.siteLabel, serverCookie),
+          );
+          return true;
+        } catch (e) {
+          if (mounted) {
+            state = state.copyWith(
+                isLoading: false,
+                error: '免登录连接失败：${e is StateError ? e.message : e}');
+          }
+          return false;
+        }
+      });
+
+  Future<String> _probeDirectConnection(String host, String? cookie) async {
+    final result = await _apiService.probeServer(
+      ServerUtils.normalizeServerBaseUrl(host),
+      serverCookie: cookie,
+    );
+    if (!result.reachable || result.error != null) {
+      throw StateError(result.error ?? '无法连接到服务器');
+    }
+    if (result.authRequired) {
+      throw StateError('此服务器需要登录，请使用账号和密码连接');
+    }
+    return result.normalizedBaseUrl;
+  }
+
+  User _directUser(String host, String? label, String? cookie) => User(
+        name: label?.isNotEmpty == true ? label! : '免登录直连',
+        group: 'local',
+        host: host,
+        token: '',
+        serverCookie: cookie,
+        loggedIn: true,
+      );
+
+  Future<void> _saveAndCommitAccount(Account account, User user) async {
+    final accounts = await _accounts.getAllAccounts();
+    final existing = accounts
+        .where((saved) =>
+            saved.username == account.username &&
+            (saved.authMode == AccountAuthMode.noAuth) ==
+                (account.authMode == AccountAuthMode.noAuth) &&
+            ServerUtils.cacheNamespaceForHost(saved.host) ==
+                ServerUtils.cacheNamespaceForHost(account.host))
+        .firstOrNull;
+    final now = DateTime.now();
+    final updated = account.copyWith(
+      id: existing?.id,
+      createdAt: existing?.createdAt ?? now,
+      lastUsedAt: now,
+      isActive: true,
+      siteLabel: account.siteLabel ?? existing?.siteLabel,
+    );
+    final sessionUser = updated.authMode == AccountAuthMode.noAuth
+        ? _directUser(updated.host, updated.siteLabel, updated.serverCookie)
+        : user;
+    await _commitSession(updated, sessionUser, saveAccount: () async {
+      if (updated.id == null) {
+        await _accounts.createAccount(updated);
+      } else if (await _accounts.updateAccount(updated) == 0) {
+        throw StateError('账号已不存在');
+      }
+    });
+  }
+
+  Future<bool> switchAccount(Account account) => _runSessionOperation(() async {
+        if (mounted) state = state.copyWith(isLoading: true);
+        try {
+          final id = account.id;
+          final target = id == null ? null : await _accounts.getAccount(id);
+          if (target == null || id == null) throw StateError('账号已不存在');
+
+          final User user;
+          if (target.authMode == AccountAuthMode.noAuth) {
+            final host =
+                await _probeDirectConnection(target.host, target.serverCookie);
+            user = _directUser(host, target.siteLabel, target.serverCookie);
+          } else {
+            user = await _requestCredentials(target);
+          }
+
+          await _commitSession(target, user, saveAccount: () async {
+            if (await _accounts.setActiveAccount(id) == 0) {
+              throw StateError('账号已不存在');
+            }
+          });
+          return true;
+        } catch (e) {
+          if (mounted) {
+            state = state.copyWith(
+                isLoading: false,
+                error: '切换账号失败：${e is StateError ? e.message : e}');
+          }
+          return false;
+        }
+      });
+
+  Future<void> _commitSession(
+    Account account,
+    User user, {
+    Future<void> Function()? saveAccount,
+  }) async {
+    final previous = {
+      for (final key in _sessionKeys) key: StorageService.getString(key),
+    };
+    try {
+      await StorageService.setString('auth_token', user.token ?? '');
+      await StorageService.setString('server_host', user.host!);
       await StorageService.setMap('current_user', user.toJson());
-
-      state = state.copyWith(currentUser: user);
-    } catch (e) {
-      _log.captureOutput('Failed to refresh user info: $e');
-      // Rethrow the exception so caller can handle it
+      await _writeStorageString('server_cookie', account.serverCookie);
+      await saveAccount?.call();
+    } catch (_) {
+      for (final entry in previous.entries) {
+        await _writeStorageString(entry.key, entry.value);
+      }
       rethrow;
     }
+    _publishSession(account, user);
   }
 
-  Future<void> updateHost(String host) async {
-    if (state.token != null) {
-      // Normalize host URL to include protocol
-      String normalizedHost;
-      if (host.startsWith('http://') || host.startsWith('https://')) {
-        normalizedHost = host;
-      } else {
-        // For remote hosts, use HTTPS; for localhost, use HTTP
-        if (host.contains('localhost') ||
-            host.startsWith('127.0.0.1') ||
-            host.startsWith('192.168.')) {
-          normalizedHost = 'http://$host';
+  Future<void> _writeStorageString(String key, String? value) {
+    return value == null || (key == 'server_cookie' && value.isEmpty)
+        ? StorageService.remove(key)
+        : StorageService.setString(key, value);
+  }
+
+  void _publishSession(
+    Account account,
+    User user, {
+    bool isLoggedIn = true,
+    String? error,
+  }) {
+    _apiService.init(user.token, user.host, serverCookie: account.serverCookie);
+    if (!mounted) return;
+    state = AuthState(
+      currentUser: user,
+      token: user.token,
+      host: user.host,
+      isLoggedIn: isLoggedIn,
+      authMode: account.authMode,
+      siteLabel: account.siteLabel,
+      error: error,
+    );
+  }
+
+  Future<void> updateSiteLabel(int accountId, String? label) =>
+      _runSessionOperation(() async {
+        final cleaned = label?.trim();
+        final siteLabel = cleaned?.isEmpty == true ? null : cleaned;
+        await _accounts.updateSiteLabel(accountId, siteLabel);
+        final account = await _accounts.getActiveAccount();
+        if (!mounted || account?.id != accountId) return;
+
+        final user = state.currentUser;
+        if (user != null && state.authMode == AccountAuthMode.noAuth) {
+          final updated =
+              _directUser(user.host!, siteLabel, account!.serverCookie);
+          await StorageService.setMap('current_user', updated.toJson());
+          if (!mounted) return;
+          state = state.copyWith(currentUser: updated, siteLabel: siteLabel);
         } else {
-          normalizedHost = 'https://$host';
+          state = state.copyWith(siteLabel: siteLabel);
         }
-      }
+      });
 
-      // 更新host时同步serverCookie配置
-      final cookie = state.currentUser?.serverCookie;
-      if (cookie != null && cookie.isNotEmpty) {
-        await StorageService.setString('server_cookie', cookie);
-      } else {
-        await StorageService.remove('server_cookie');
-      }
+  Future<void> updateHost(String host) => _runSessionOperation(() async {
+        if (!mounted || state.token == null) return;
+        final normalizedHost = ServerUtils.normalizeServerBaseUrl(host);
+        final cookie = state.currentUser?.serverCookie;
+        await _writeStorageString('server_cookie', cookie);
+        await StorageService.setString('server_host', normalizedHost);
+        _apiService.init(state.token, normalizedHost, serverCookie: cookie);
+        if (mounted) {
+          state = state.copyWith(
+            host: normalizedHost,
+            currentUser: state.currentUser?.copyWith(host: normalizedHost),
+          );
+        }
+      });
 
-      _apiService.init(state.token!, normalizedHost);
-      await StorageService.setString('server_host', normalizedHost);
-      state = state.copyWith(host: normalizedHost);
-    }
-  }
+  Future<void> logout() => _runSessionOperation(() async {
+        try {
+          await _accounts.clearActiveAccount();
+        } catch (e) {
+          _log.captureOutput('[Auth] Failed to clear active account: $e');
+        }
+        try {
+          for (final key in _sessionKeys) {
+            await StorageService.remove(key);
+          }
+        } catch (e) {
+          _log.captureOutput('[Auth] Failed to clear storage: $e');
+        }
+        _apiService.init(null, null);
+        if (mounted) state = const AuthState();
+      });
 
-  Future<void> logout() async {
-    try {
-      await StorageService.remove('auth_token');
-      await StorageService.remove('server_host');
-      await StorageService.remove('current_user');
-      await StorageService.remove('server_cookie');
-    } catch (e) {
-      _log.captureOutput('Failed to clear storage: $e');
-    }
-
-    state = const AuthState();
-  }
-
-  Future<void> switchUser(User user) async {
-    final token = user.token;
-    final host = user.host;
-    final serverCookie = user.serverCookie;
-
-    if (token != null && host != null) {
-      _log.captureOutput(
-          '[Auth] Switching user - username: ${user.name}, host: $host');
-
-      if (serverCookie != null && serverCookie.isNotEmpty) {
-        await StorageService.setString('server_cookie', serverCookie);
-      } else {
-        await StorageService.remove('server_cookie');
-      }
-
-      _apiService.init(token, host);
-      await StorageService.setString('auth_token', token);
-      await StorageService.setString('server_host', host);
-      await StorageService.setMap('current_user', user.toJson());
-
-      state = state.copyWith(
-        currentUser: user,
-        token: token,
-        host: host,
-        isLoggedIn: true,
-      );
-
-      _log.captureOutput('[Auth] User switched successfully');
-    } else {
-      throw Exception('Invalid user data: missing token or host');
-    }
-  }
+  Future<void> switchUser(User user) => _runSessionOperation(() async {
+        final token = user.token;
+        final host = ServerUtils.normalizeServerBaseUrl(user.host ?? '');
+        if (token == null || host.isEmpty) {
+          throw StateError('Invalid user data: missing token or host');
+        }
+        final account = Account(
+          username: user.name,
+          password: user.password ?? '',
+          host: host,
+          serverCookie: user.serverCookie,
+          authMode:
+              AccountAuthMode.forCredentials(user.name, user.password ?? ''),
+        );
+        await _commitSession(
+          account,
+          user.copyWith(host: host),
+          saveAccount: _accounts.clearActiveAccount,
+        );
+      });
 
   Future<List<User>> getSavedUsers() async {
     final userKeys = StorageService.getAllUserKeys();
@@ -635,7 +594,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
   /// 重新尝试连接（用于从离线模式恢复）
   Future<void> retryConnection() async {
     _log.captureOutput('[Auth] Retrying connection...');
-    await _loadCurrentUser();
+    await _runSessionOperation(_loadCurrentUser);
   }
 
   void clearError() {

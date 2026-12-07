@@ -9,23 +9,22 @@ import '../models/sort_options.dart';
 import '../models/work.dart';
 import '../providers/auth_provider.dart';
 import '../providers/settings_provider.dart';
-import '../providers/theme_provider.dart';
+import '../providers/tag_catalog_provider.dart';
 import '../providers/works_provider.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/l10n_extensions.dart';
 import '../utils/scroll_optimization.dart';
 import '../utils/snackbar_util.dart';
-import '../utils/subtitle_filter.dart';
 import '../utils/system_ui_style.dart';
 import '../utils/ui_tokens.dart';
 import '../widgets/async_state_view.dart';
 import '../widgets/download_fab.dart';
 import '../widgets/kiko_next_brand.dart';
+import '../widgets/liquid_glass_layout.dart';
 import '../widgets/sort_dialog.dart';
-import '../widgets/virtualized_sliver_collection.dart';
+import '../widgets/site_switcher_sheet.dart';
 import '../widgets/works_filter_sheet.dart';
 import '../widgets/works_grid_view.dart';
-import 'account_management_screen.dart';
 import 'search_screen.dart';
 import 'work_detail_screen.dart';
 
@@ -38,7 +37,9 @@ class WorksScreen extends ConsumerStatefulWidget {
 
 class _WorksScreenState extends ConsumerState<WorksScreen>
     with AutomaticKeepAliveClientMixin {
-  final ScrollController _scrollController = ScrollController();
+  final _scrollControllers = {
+    for (final mode in DisplayMode.values) mode: ScrollController(),
+  };
 
   int _slideDirection = 0;
   bool _pickingRandom = false;
@@ -53,8 +54,9 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final worksState = ref.read(worksProvider);
-      if (worksState.works.isEmpty) {
+      if (worksState.rawWorks.isEmpty && !worksState.isLoading) {
         ref.read(worksProvider.notifier).loadWorks(refresh: true);
       }
     });
@@ -62,7 +64,9 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    for (final controller in _scrollControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -142,19 +146,13 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     }
   }
 
-  IconData _getSubtitleFilterIcon(int subtitleFilter) {
-    final mode = SubtitleFilterMode.fromValue(subtitleFilter);
-    return mode == SubtitleFilterMode.withSubtitles
-        ? Icons.closed_caption
-        : Icons.closed_caption_off;
-  }
-
   void _changeDisplayMode(DisplayMode mode) {
     final currentMode = ref.read(worksProvider).displayMode;
     if (currentMode == mode) return;
 
-    if (_scrollController.hasClients) {
-      _scrollPositions[currentMode] = _scrollController.offset;
+    final controller = _scrollControllers[currentMode]!;
+    if (controller.hasClients) {
+      _scrollPositions[currentMode] = controller.offset;
     }
 
     ref.read(worksProvider.notifier).setDisplayMode(mode);
@@ -164,11 +162,12 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     final targetOffset = _scrollPositions[mode] ?? 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (!_scrollController.hasClients) return;
-      final maxExtent = _scrollController.position.maxScrollExtent;
+      final controller = _scrollControllers[mode]!;
+      if (!controller.hasClients) return;
+      final maxExtent = controller.position.maxScrollExtent;
       final safeMax = maxExtent.isFinite ? maxExtent : targetOffset;
       final clamped = targetOffset.clamp(0.0, safeMax).toDouble();
-      _scrollController.jumpTo(clamped);
+      controller.jumpTo(clamped);
     });
   }
 
@@ -211,21 +210,19 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     final p = context.kikoPalette;
     final worksState = ref.watch(worksProvider);
     final auth = ref.watch(authProvider);
-    final themeSettings = ref.watch(themeSettingsProvider);
     final shieldMode = ref.watch(
       privacyModeSettingsProvider.select((settings) => settings.nsfwShieldMode),
     );
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRecommendMode =
         worksState.displayMode == DisplayMode.popular ||
         worksState.displayMode == DisplayMode.recommended;
-    final subtitleMode = SubtitleFilterMode.fromValue(
-      worksState.subtitleFilter,
-    );
     final systemOverlayStyle = transparentSystemBarsForBrightness(
       Theme.of(context).brightness,
     );
 
+    final compactSort =
+        MediaQuery.sizeOf(context).width <= 380 &&
+        Localizations.localeOf(context).languageCode != 'zh';
     final hostText = (auth.host ?? 'asmr.one')
         .replaceFirst(RegExp(r'^https?://'), '')
         .replaceAll(RegExp(r'/+$'), '');
@@ -244,7 +241,7 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                 padding: const EdgeInsets.fromLTRB(16, 10, 14, 6),
                 child: Row(
                   children: [
-                    const KikoNextLogoMark(size: 30),
+                    const KikoNextLogoMark(size: 28),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -253,6 +250,8 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         children: [
                           Text(
                             'KikoNext',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: p.text,
                               fontSize: 18,
@@ -261,20 +260,47 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                               height: 1.1,
                             ),
                           ),
-                          Text(
-                            hostText.isEmpty ? 'asmr.one' : hostText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.dim,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => SiteSwitcherSheet.show(context),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(7, 2, 4, 2),
+                              decoration: BoxDecoration(
+                                color: p.surface,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: p.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      auth.siteLabel ??
+                                          (hostText.isEmpty
+                                              ? 'asmr.one'
+                                              : hostText),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.muted,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 14,
+                                    color: p.muted,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: S.of(context).search,
@@ -283,7 +309,7 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         MaterialPageRoute(builder: (_) => const SearchScreen()),
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: '随心听',
@@ -293,7 +319,7 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                       accentColor: p.accent,
                       onTap: _openRandomWork,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: 'NSFW 封面屏蔽: ${shieldMode.label}',
@@ -319,182 +345,146 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         );
                       },
                     ),
-                    const SizedBox(width: 6),
-                    _headerIconButton(
-                      p,
-                      tooltip: isDark ? '切换浅色' : '切换深色',
-                      icon: isDark
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
-                      onTap: () {
-                        final nextMode =
-                            themeSettings.themeMode == AppThemeMode.light ||
-                                (!isDark &&
-                                    themeSettings.themeMode ==
-                                        AppThemeMode.system)
-                            ? AppThemeMode.dark
-                            : AppThemeMode.light;
-                        ref
-                            .read(themeSettingsProvider.notifier)
-                            .setThemeMode(nextMode);
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    _headerIconButton(
-                      p,
-                      tooltip: S.of(context).accountManagement,
-                      icon: Icons.person_outline_rounded,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const AccountManagementScreen(),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
-
-              // 2. Underlined Mode Strip + Architectural Filter Bar
               Container(
+                height: 42,
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: p.border, width: 1)),
+                  border: Border(bottom: BorderSide(color: p.border)),
                 ),
-                padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
-                child: Wrap(
-                  spacing: 12,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.end,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
                   children: [
-                    Wrap(
-                      spacing: 14,
-                      children: [
-                        _underlinedTab(
-                          p,
-                          label: S.of(context).displayModeAll,
-                          selected: worksState.displayMode == DisplayMode.all,
-                          onTap: () => _changeDisplayMode(DisplayMode.all),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _underlinedTab(
+                              p,
+                              label: S.of(context).displayModeAll,
+                              selected:
+                                  worksState.displayMode == DisplayMode.all,
+                              onTap: () => _changeDisplayMode(DisplayMode.all),
+                            ),
+                            const SizedBox(width: 9),
+                            _underlinedTab(
+                              p,
+                              label: S.of(context).displayModePopular,
+                              selected:
+                                  worksState.displayMode == DisplayMode.popular,
+                              onTap: () =>
+                                  _changeDisplayMode(DisplayMode.popular),
+                            ),
+                            const SizedBox(width: 9),
+                            _underlinedTab(
+                              p,
+                              label: S.of(context).displayModeRecommended,
+                              selected:
+                                  worksState.displayMode ==
+                                  DisplayMode.recommended,
+                              onTap: () =>
+                                  _changeDisplayMode(DisplayMode.recommended),
+                            ),
+                          ],
                         ),
-                        _underlinedTab(
-                          p,
-                          label: S.of(context).displayModePopular,
-                          selected:
-                              worksState.displayMode == DisplayMode.popular,
-                          onTap: () => _changeDisplayMode(DisplayMode.popular),
-                        ),
-                        _underlinedTab(
-                          p,
-                          label: S.of(context).displayModeRecommended,
-                          selected:
-                              worksState.displayMode == DisplayMode.recommended,
-                          onTap: () =>
-                              _changeDisplayMode(DisplayMode.recommended),
-                        ),
-                      ],
+                      ),
                     ),
-                    Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _compactToolButton(
+                    const SizedBox(width: 5),
+                    if (!isRecommendMode) ...[
+                      Tooltip(
+                        message: S.of(context).sort,
+                        child: _compactToolButton(
                           p,
-                          onTap: isRecommendMode
-                              ? null
-                              : () => _showSortDialog(context),
+                          onTap: () => _showSortDialog(context),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 82),
-                                child: Text(
-                                  worksState.sortOption.localizedLabel(context),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: isRecommendMode ? p.dim : p.muted,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                              if (!compactSort)
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 66,
                                   ),
-                                ),
-                              ),
-                              const SizedBox(width: 2),
-                              Icon(
-                                Icons.keyboard_arrow_down,
-                                size: 15,
-                                color: isRecommendMode ? p.dim : p.muted,
-                              ),
-                            ],
-                          ),
-                        ),
-                        _compactToolButton(
-                          p,
-                          selected: subtitleMode.isActive,
-                          onTap: () => ref
-                              .read(worksProvider.notifier)
-                              .toggleSubtitleFilter(),
-                          child: Icon(
-                            _getSubtitleFilterIcon(worksState.subtitleFilter),
-                            size: 16,
-                            color: subtitleMode.isActive ? p.green : p.muted,
-                          ),
-                        ),
-                        Tooltip(
-                          message: '作品筛选',
-                          child: _compactToolButton(
-                            p,
-                            onTap: () => WorksFilterSheet.show(context),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.tune_rounded,
-                                  size: 16,
-                                  color: p.muted,
-                                ),
-                                const SizedBox(width: 4),
-                                if (worksState.hasActiveFilters)
-                                  DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: p.accent,
-                                      borderRadius: BorderRadius.circular(8),
+                                  child: Text(
+                                    worksState.sortOption.localizedLabel(
+                                      context,
                                     ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                      ),
-                                      child: Text(
-                                        '${worksState.activeFilterCount}',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  Text(
-                                    '筛选',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: p.muted,
                                       fontSize: 12,
                                     ),
                                   ),
-                              ],
-                            ),
+                                ),
+                              Icon(
+                                compactSort
+                                    ? Icons.sort_rounded
+                                    : Icons.keyboard_arrow_down,
+                                size: 14,
+                                color: p.muted,
+                              ),
+                            ],
                           ),
                         ),
-                        _compactToolButton(
-                          p,
-                          onTap: () => ref
-                              .read(worksProvider.notifier)
-                              .toggleLayoutType(),
-                          child: Icon(
-                            _getLayoutIcon(worksState.layoutType),
-                            size: 16,
-                            color: p.muted,
-                          ),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Tooltip(
+                      message: '作品筛选',
+                      child: _compactToolButton(
+                        p,
+                        onTap: () => WorksFilterSheet.show(context),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.tune_rounded, size: 16, color: p.muted),
+                            const SizedBox(width: 4),
+                            if (worksState.hasActiveFilters)
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: p.accent,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                  ),
+                                  child: Text(
+                                    '${worksState.activeFilterCount}',
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                '筛选',
+                                maxLines: 1,
+                                style: TextStyle(color: p.muted, fontSize: 12),
+                              ),
+                          ],
                         ),
-                      ],
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Tooltip(
+                      message: '切换布局',
+                      child: _compactToolButton(
+                        p,
+                        onTap: () =>
+                            ref.read(worksProvider.notifier).toggleLayoutType(),
+                        child: Icon(
+                          _getLayoutIcon(worksState.layoutType),
+                          size: 16,
+                          color: p.muted,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -557,8 +547,8 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
         onTap: onTap,
         borderRadius: BorderRadius.circular(9),
         child: Container(
-          width: 34,
-          height: 34,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
             color: accentColor != null
                 ? accentColor.withValues(alpha: 0.14)
@@ -586,7 +576,8 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     return InkWell(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.only(top: 6, bottom: 9),
+        height: 41,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           border: Border(
             bottom: BorderSide(
@@ -597,9 +588,11 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
         ),
         child: Text(
           label,
+          maxLines: 1,
+          softWrap: false,
           style: TextStyle(
             color: selected ? p.text : p.muted,
-            fontSize: 14,
+            fontSize: 13.5,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
           ),
         ),
@@ -610,26 +603,21 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
   Widget _compactToolButton(
     KikoNextPalette p, {
     required Widget child,
-    VoidCallback? onTap,
-    bool selected = false,
+    required VoidCallback onTap,
   }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-          decoration: BoxDecoration(
-            color: selected ? p.green.withValues(alpha: 0.14) : p.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected ? p.green.withValues(alpha: 0.5) : p.border,
-              width: 1,
-            ),
-          ),
-          child: child,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 30),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.border),
         ),
+        child: child,
       ),
     );
   }
@@ -640,16 +628,35 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
       borderRadius: BorderRadius.circular(8),
     );
     final side = BorderSide(color: p.border);
-    final labelStyle = TextStyle(color: p.text, fontSize: 12);
     final age = state.ageFilter;
+    final catalog = ref.watch(tagCatalogProvider);
+    final tags = catalog.isLoading
+        ? const <TagCatalogItem>[]
+        : catalog.asData?.value ?? const <TagCatalogItem>[];
+    final locale = Localizations.localeOf(context);
 
-    Widget removable(String label, VoidCallback onDeleted) => InputChip(
-      label: Text(label),
-      labelStyle: labelStyle,
+    Widget removable(
+      String label,
+      VoidCallback onDeleted, {
+      bool excluded = false,
+      bool included = false,
+    }) => InputChip(
+      label: Text(excluded ? '− $label' : label),
+      labelStyle: TextStyle(
+        color: excluded ? p.red : p.text,
+        fontSize: 12,
+        decoration: excluded ? TextDecoration.lineThrough : null,
+      ),
       backgroundColor: p.surface,
       deleteIcon: Icon(Icons.close, color: p.muted, size: 14),
       shape: shape,
-      side: side,
+      side: BorderSide(
+        color: excluded
+            ? p.red
+            : included
+            ? p.accent
+            : p.border,
+      ),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.compact,
       onDeleted: onDeleted,
@@ -673,14 +680,29 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                       () => notifier.setLocalSubtitleOnly(false),
                     ),
                   if (state.subtitleFilter != 0)
-                    removable('有字幕', () => notifier.toggleSubtitleFilter()),
+                    removable(
+                      '有字幕',
+                      () => notifier.applyFilters(subtitleFilter: 0),
+                    ),
                   if (state.durationFilter != WorksDurationFilter.all)
                     removable(
                       state.durationFilter.label,
                       () => notifier.setDurationFilter(WorksDurationFilter.all),
                     ),
                   for (final tag in state.selectedQuickTags)
-                    removable(tag, () => notifier.toggleQuickTag(tag)),
+                    removable(
+                      catalogTagLabel(tag, tags, locale),
+                      () => notifier.toggleQuickTag(tag),
+                      included: true,
+                    ),
+                  for (final tag in state.excludedTags)
+                    removable(
+                      catalogTagLabel(tag, tags, locale),
+                      () => notifier.applyFilters(
+                        excludedTags: {...state.excludedTags}..remove(tag),
+                      ),
+                      excluded: true,
+                    ),
                   ActionChip(
                     label: const Text('清空'),
                     labelStyle: TextStyle(color: p.accent, fontSize: 12),
@@ -732,15 +754,16 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                 alignment: WrapAlignment.center,
                 spacing: 8,
                 children: [
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: p.border),
-                      foregroundColor: p.text,
-                      shape: shape,
+                  if (state.hasActiveFilters)
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: p.border),
+                        foregroundColor: p.text,
+                        shape: shape,
+                      ),
+                      onPressed: notifier.resetFilters,
+                      child: const Text('重置筛选'),
                     ),
-                    onPressed: notifier.resetFilters,
-                    child: const Text('重置筛选'),
-                  ),
                   if (state.hasMore)
                     FilledButton(
                       style: FilledButton.styleFrom(
@@ -749,12 +772,12 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         elevation: 0,
                         shape: shape,
                       ),
-                      onPressed: state.isLoadingMore
-                          ? null
-                          : state.displayMode == DisplayMode.all
-                          ? notifier.nextPage
-                          : notifier.loadMore,
-                      child: const Text('加载下一页'),
+                      onPressed: state.isLoadingMore ? null : notifier.loadMore,
+                      child: Text(
+                        state.loadMoreError == null
+                            ? '加载下一页'
+                            : S.of(context).retry,
+                      ),
                     ),
                 ],
               ),
@@ -769,58 +792,32 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     final notifier = ref.read(worksProvider.notifier);
     if (worksState.works.isEmpty &&
         !worksState.isLoading &&
-        worksState.rawWorks.isNotEmpty &&
-        worksState.hasActiveFilters) {
+        worksState.error == null &&
+        (worksState.hasActiveFilters ||
+            worksState.rawWorks.isNotEmpty ||
+            worksState.loadMoreError != null)) {
       return _buildEmptyFilters(context.kikoPalette, worksState, notifier);
     }
-    return WorksGridView(
+    final grid = WorksGridView(
       works: worksState.works,
       layoutType: worksState.layoutType,
-      scrollController: _scrollController,
+      scrollController: _scrollControllers[worksState.displayMode],
       padding: padding,
       physics: ScrollOptimization.physics,
       isLoading: worksState.isLoading,
-      isRefreshing: worksState.isLoading && worksState.works.isNotEmpty,
+      isRefreshing: worksState.isRefreshing,
       isLoadingMore: worksState.isLoadingMore,
-      hasMore: worksState.hasMore,
+      hasMore: worksState.hasMore && !worksState.canScanMore,
       error: worksState.error,
-      loadMoreError: null,
-      onLoadMore: worksState.displayMode == DisplayMode.all
-          ? null
-          : notifier.loadMore,
+      loadMoreError: worksState.loadMoreError,
+      onLoadMore: () async {
+        if (ref.read(worksProvider).displayMode == worksState.displayMode) {
+          await notifier.loadMore();
+        }
+      },
       onRetry: notifier.refresh,
       onRefresh: worksState.works.isEmpty ? null : notifier.refresh,
-      pagination: worksState.displayMode == DisplayMode.all
-          ? VirtualizedPagination(
-              currentPage: worksState.currentPage,
-              pageSize: worksState.pageSize,
-              totalCount: worksState.totalCount,
-              hasMore: worksState.hasMore,
-              isLoading: worksState.isLoading || worksState.isRefreshing,
-              onPreviousPage: notifier.previousPage,
-              onNextPage: notifier.nextPage,
-              onGoToPage: notifier.goToPage,
-              nextPageOnOverscroll: true,
-              scrollDuration: const Duration(milliseconds: 500),
-              scrollCurve: Curves.easeInOut,
-              extraBuilder: worksState.rawWorks.length > worksState.works.length
-                  ? (context) => Text(
-                      S
-                          .of(context)
-                          .pageExcludedNWorks(
-                            worksState.rawWorks.length -
-                                worksState.works.length,
-                          ),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                      ),
-                    )
-                  : null,
-            )
-          : null,
-      showEndMessage:
-          worksState.displayMode != DisplayMode.all && worksState.isLastPage,
+      showEndMessage: worksState.isLastPage,
       loadingBuilder: (context) => AsyncStateView(
         icon: const CircularProgressIndicator(),
         message: Text(S.of(context).loading),
@@ -905,6 +902,21 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
           ],
         ),
       ),
+    );
+    return Column(
+      children: [
+        Expanded(child: grid),
+        if (worksState.canScanMore)
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: LiquidGlassDockScope.extentOf(context),
+            ),
+            child: TextButton(
+              onPressed: notifier.loadMore,
+              child: const Text('继续扫描'),
+            ),
+          ),
+      ],
     );
   }
 }

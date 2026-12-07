@@ -16,6 +16,7 @@ import 'package:kikoeru_flutter/src/providers/settings_provider.dart';
 import 'package:kikoeru_flutter/src/providers/subtitle_library_provider.dart';
 import 'package:kikoeru_flutter/src/providers/works_provider.dart';
 import 'package:kikoeru_flutter/src/screens/about_screen.dart';
+import 'package:kikoeru_flutter/src/screens/audio_player_screen.dart';
 import 'package:kikoeru_flutter/src/screens/llm_settings_screen.dart';
 import 'package:kikoeru_flutter/src/screens/works_screen.dart';
 import 'package:kikoeru_flutter/src/services/kikoeru_api_service.dart'
@@ -26,6 +27,7 @@ import 'package:kikoeru_flutter/src/services/update_service.dart';
 import 'package:kikoeru_flutter/src/utils/age_rating.dart';
 import 'package:kikoeru_flutter/src/utils/kiko_next_palette.dart';
 import 'package:kikoeru_flutter/src/utils/local_file_url.dart';
+import 'package:kikoeru_flutter/src/widgets/pagination_bar.dart';
 import 'package:kikoeru_flutter/src/widgets/privacy_blur_cover.dart';
 import 'package:kikoeru_flutter/src/widgets/subtitle_polish_dialog.dart';
 import 'package:kikoeru_flutter/src/widgets/works_filter_sheet.dart';
@@ -71,6 +73,45 @@ void main() {
       find.text('https://github.com/lycs-selling-doors/KikoNext'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('AudioGainDialog formats labels, warns above +4dB, and resets', (
+    tester,
+  ) async {
+    expect(AudioGainDialog.formatPillLabel(0), '0dB');
+    expect(AudioGainDialog.formatPillLabel(1.5), '+1.5dB');
+    expect(AudioGainDialog.formatPillLabel(2.0), '+2dB');
+    expect(AudioGainDialog.formatPillLabel(-3.0), '-3dB');
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _featureApp(
+        container,
+        const Scaffold(
+          body: AudioGainDialog(
+            palette: KikoNextPalette.dark,
+            initialDb: 0.0,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('+1.5dB'));
+    await tester.pumpAndSettle();
+    expect(container.read(audioGainSettingsProvider).decibels, 1.5);
+    expect(find.text('增益较高，请注意保护听力并避免削波爆音'), findsNothing);
+
+    await tester.tap(find.text('+5dB'));
+    await tester.pumpAndSettle();
+    expect(container.read(audioGainSettingsProvider).decibels, 5.0);
+    expect(find.text('增益较高，请注意保护听力并避免削波爆音'), findsOneWidget);
+
+    await tester.tap(find.text('重置'));
+    await tester.pumpAndSettle();
+    expect(container.read(audioGainSettingsProvider).decibels, 0.0);
   });
 
   testWidgets('R18 cover shields, reveals and resets with the shield mode', (
@@ -174,7 +215,7 @@ void main() {
     addTearDown(container.dispose);
     final notifier = container.read(worksProvider.notifier);
     await notifier.loadWorks();
-    notifier.setAgeFilter(AgeRatingLevel.general);
+    notifier.setAgeFilter(AgeRatingLevel.unknown);
 
     await tester.pumpWidget(
       _featureApp(container, const WorksScreen(), locale: const Locale('en')),
@@ -182,11 +223,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('NSFW 封面屏蔽: 关闭'), findsOneWidget);
     expect(find.byTooltip('作品筛选'), findsOneWidget);
-    expect(find.text('全年龄'), findsOneWidget);
+    expect(find.text('未知分级'), findsOneWidget);
     expect(find.text('重置筛选'), findsOneWidget);
     expect(find.text('加载下一页'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'works header v0.1.1 removes pagination and keeps fixed 2-row studio bar at 360 dp',
+    (tester) async {
+      _usePhoneSize(tester);
+      final container = _worksContainer(_WorksApi(), _SubtitleLibrary());
+      addTearDown(container.dispose);
+      await container.read(worksProvider.notifier).loadWorks();
+
+      await tester.pumpWidget(_featureApp(container, const WorksScreen()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('KikoNext'), findsOneWidget);
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.shuffle_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.light_mode_outlined), findsNothing);
+      expect(find.byIcon(Icons.dark_mode_outlined), findsNothing);
+      expect(find.byIcon(Icons.person_outline_rounded), findsNothing);
+      expect(find.byType(PaginationBar), findsNothing);
+
+      final allTabY = tester.getCenter(find.text('全部')).dy;
+      final filterBtnY = tester.getCenter(find.byTooltip('作品筛选')).dy;
+      expect((allTabY - filterBtnY).abs(), lessThan(8.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'subtitle polish shows modes and directs missing keys to LLM settings',
@@ -463,30 +531,44 @@ void main() {
         await notifier.loadWorks();
 
         notifier.applyFilters(
-          ageFilter: AgeRatingLevel.r18,
           durationFilter: WorksDurationFilter.between30And90m,
-          quickTags: {'  WHISPER ', 'BINAURAL'},
           localSubtitleOnly: true,
         );
-        final filtered = container.read(worksProvider);
-        expect(filtered.activeFilterCount, 5);
-        expect(filtered.pageSize, filtered.basePageSize * 2);
-        expect(filtered.works.map((work) => work.id), [1]);
+        final localOnly = container.read(worksProvider);
+        expect(localOnly.activeFilterCount, 2);
+        expect(localOnly.works.map((work) => work.id), [1, 2, 4, 6]);
+        expect(api.requests, hasLength(1));
+        expect(api.searchRequests, isEmpty);
 
         library.updateIds({5});
         expect(container.read(worksProvider).works.map((work) => work.id), [5]);
+        expect(api.requests, hasLength(1));
+        expect(api.searchRequests, isEmpty);
+
+        notifier.applyFilters(
+          ageFilter: AgeRatingLevel.r18,
+          quickTags: {'  WHISPER ', 'BINAURAL'},
+        );
+        await container.pump();
+        final filtered = container.read(worksProvider);
+        expect(filtered.activeFilterCount, 5);
+        expect(filtered.pageSize, filtered.basePageSize * 2);
+        expect(api.searchRequests, isNotEmpty);
+
         notifier.toggleQuickTag('binaural');
+        await container.pump();
         expect(container.read(worksProvider).activeFilterCount, 4);
+
         notifier.setAgeFilter(null);
+        await container.pump();
         expect(container.read(worksProvider).ageFilter, isNull);
+
         notifier.resetFilters();
+        await container.pump();
         final reset = container.read(worksProvider);
         expect(reset.hasActiveFilters, isFalse);
         expect(reset.works.map((work) => work.id), [1, 2, 3, 4, 5, 6]);
         expect(reset.pageSize, reset.basePageSize);
-        expect(api.requests, [
-          (page: 1, size: reset.basePageSize, sort: 'desc'),
-        ]);
       },
     );
 
@@ -745,6 +827,40 @@ class _SubtitleLibrary extends SubtitleLibraryNotifier {
 
 class _WorksApi extends KikoeruApiService {
   final requests = <({int page, int size, String? sort})>[];
+  final searchRequests = <({String keyword, int page, int size})>[];
+
+  @override
+  Future<Map<String, dynamic>> searchWorks({
+    required String keyword,
+    int page = 1,
+    int pageSize = 40,
+    String? order,
+    String? sort,
+    int? subtitle,
+    int? seed,
+    bool includeTranslationWorks = false,
+  }) async {
+    searchRequests.add((keyword: keyword, page: page, size: pageSize));
+    final resp = await getWorks(
+      page: page,
+      pageSize: pageSize,
+      order: order,
+      sort: sort,
+      subtitle: subtitle,
+    );
+    var works = List<Map<String, dynamic>>.from(resp['works'] as List);
+    if (keyword.contains(r'$age:general$')) {
+      works = works.where((w) => w['age'] == 'general').toList();
+    } else if (keyword.contains(r'$age:r15$')) {
+      works = works.where((w) => w['age'] == 'r15').toList();
+    } else if (keyword.contains(r'$age:adult$')) {
+      works = works.where((w) => w['age'] == 'adult').toList();
+    }
+    return {
+      'works': works,
+      'pagination': {'currentPage': page, 'totalCount': works.length},
+    };
+  }
 
   @override
   Future<Map<String, dynamic>> getWorks({

@@ -12,6 +12,13 @@ import '../../l10n/app_localizations.dart';
 
 import '../models/work.dart';
 import '../providers/auth_provider.dart';
+import '../providers/settings_provider.dart';
+import '../services/work_audio_collector.dart';
+import '../utils/file_tree_utils.dart';
+import '../widgets/subtitle_polish_dialog.dart';
+import '../widgets/whole_work_asr_sheet.dart';
+import '../services/download_service.dart';
+import '../services/downloaded_file_state_scanner.dart';
 import '../widgets/add_to_playlist_dialog.dart';
 import '../widgets/age_rating_chip.dart';
 import '../widgets/circle_chip.dart';
@@ -328,6 +335,73 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
     }
   }
 
+  bool _openingWorkSubtitleAction = false;
+
+  Future<void> _openWorkSubtitleAction(
+    Work work, {
+    required bool polish,
+  }) async {
+    if (_openingWorkSubtitleAction) return;
+    setState(() => _openingWorkSubtitleAction = true);
+    final downloads = DownloadService.instance;
+    final formats = ref.read(audioFormatPreferenceProvider).priority;
+    try {
+      if (polish) {
+        final directory = (await downloads.getWorkDirectory(work.id)).path;
+        if (!mounted) return;
+        await SubtitlePolishDialog.showForWork(
+          context,
+          workId: work.id,
+          workTitle: work.title,
+          localDirectory: directory,
+        );
+        return;
+      }
+
+      final resolver = WorkAudioCollector.downloadResolver(
+        resolveDownloadedPath: downloads.getDownloadedFilePath,
+        downloadRootPath: () async =>
+            (await downloads.getDownloadDirectory()).path,
+      );
+      final auth = ref.read(authProvider);
+      final tree = await ref
+          .read(kikoeruApiServiceProvider)
+          .getWorkTracks(work.id);
+      final downloaded = await DownloadedFileStateScanner(
+        resolveDownloadedPath: resolver.resolveDownloadedPath,
+        downloadRootPath: resolver.downloadRootPath,
+      ).scan(workId: work.id, fileTree: tree);
+      final items = await WorkAudioCollector.collectFromOnlineWork(
+        work: work,
+        tree: tree,
+        auth: auth,
+        urlResolver: resolver,
+        downloadedFiles: downloaded.downloadedFiles,
+        fileRelativePaths: downloaded.fileRelativePaths,
+      );
+      if (!mounted) return;
+      if (items.isEmpty) {
+        SnackBarUtil.showError(context, '没有找到可听写的音轨。');
+        return;
+      }
+      final mainFolder = FileTreeUtils.identifyMainFolder(tree, formats)?.path;
+      await WholeWorkAsrSheet.show(
+        context,
+        work: work,
+        items: items,
+        currentFolderPath: items.any((item) => item.folderPath == mainFolder)
+            ? mainFolder ?? ''
+            : '',
+      );
+    } catch (_) {
+      if (mounted) SnackBarUtil.showError(context, '无法读取作品文件。');
+    } finally {
+      await _restoreMiniPlayerAfterModalExit(
+        () => _openingWorkSubtitleAction = false,
+      );
+    }
+  }
+
   Future<Work> _prepareWorkForFileSelection() async {
     final apiService = ref.read(kikoeruApiServiceProvider);
     final files = await apiService.getWorkTracks(widget.work.id);
@@ -471,7 +545,9 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
 
     return GlobalAudioPlayerWrapper(
       suppressLiquidGlassMiniPlayer:
-          _isOpeningFileSelection || _isOpeningProgressDialog,
+          _isOpeningFileSelection ||
+          _isOpeningProgressDialog ||
+          _openingWorkSubtitleAction,
       child: Scaffold(
         backgroundColor: p.bg,
         floatingActionButton: const DownloadFab(),
@@ -500,23 +576,29 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
             PopupMenuButton<String>(
               icon: Icon(Icons.more_vert, color: p.muted),
               onSelected: (value) {
-                if (value == 'copy_id') {
+                if (value == 'work_asr' || value == 'work_polish') {
+                  _openWorkSubtitleAction(work, polish: value == 'work_polish');
+                } else if (value == 'copy_id') {
                   _copyToClipboard(
-                      widget.work.displayId, S.of(context).workIdLabel);
+                    widget.work.displayId,
+                    S.of(context).workIdLabel,
+                  );
                 } else if (value == 'source' && work.sourceUrl != null) {
                   _openSourceUrl(work.sourceUrl!);
                 }
               },
               itemBuilder: (_) => [
+                const PopupMenuItem(value: 'work_asr', child: Text('整部作品听写')),
+                const PopupMenuItem(
+                  value: 'work_polish',
+                  child: Text('整部作品 AI 汉化'),
+                ),
                 PopupMenuItem(
                   value: 'copy_id',
                   child: Text('复制 ${widget.work.displayId}'),
                 ),
                 if (work.sourceUrl != null)
-                  const PopupMenuItem(
-                    value: 'source',
-                    child: Text('打开原始链接'),
-                  ),
+                  const PopupMenuItem(value: 'source', child: Text('打开原始链接')),
               ],
             ),
           ],

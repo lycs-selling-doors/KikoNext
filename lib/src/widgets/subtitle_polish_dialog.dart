@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as path;
 
+import '../models/llm_api_protocol.dart';
 import '../models/lyric/lyric_line.dart';
 import '../models/lyric/lyric_parser.dart';
 import '../providers/lyric_provider.dart';
 import '../screens/llm_settings_screen.dart';
+import '../services/subtitle_library_service.dart';
 import '../services/subtitle_polish_service.dart';
+import '../services/work_audio_collector.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/local_file_url.dart';
 import '../utils/snackbar_util.dart';
@@ -19,12 +24,18 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     this.localFilePath,
     this.initialLines,
     this.titleHint,
+    this.workId,
+    this.workTitle,
+    this.preloadedTracks,
     this.service,
   });
 
   final String? localFilePath;
   final List<LyricLine>? initialLines;
   final String? titleHint;
+  final int? workId;
+  final String? workTitle;
+  final List<SubtitlePolishTrackInput>? preloadedTracks;
   final SubtitlePolishService? service;
 
   static Future<void> show(
@@ -32,6 +43,9 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     String? localFilePath,
     List<LyricLine>? initialLines,
     String? titleHint,
+    int? workId,
+    String? workTitle,
+    List<SubtitlePolishTrackInput>? preloadedTracks,
   }) {
     final p = context.kikoPalette;
     return showModalBottomSheet<void>(
@@ -49,8 +63,89 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
         localFilePath: localFilePath,
         initialLines: initialLines,
         titleHint: titleHint,
+        workId: workId,
+        workTitle: workTitle,
+        preloadedTracks: preloadedTracks,
       ),
     );
+  }
+
+  static Future<void> showForWork(
+    BuildContext context, {
+    required int workId,
+    String? workTitle,
+    List<SubtitlePolishTrackInput>? preloadedTracks,
+    String? localDirectory,
+  }) async {
+    try {
+      final tracks =
+          preloadedTracks ??
+          await _discoverTracks(workId: workId, directory: localDirectory);
+      if (!context.mounted) return;
+      if (tracks.isEmpty) {
+        SnackBarUtil.showError(context, '没有可用的本地字幕，请先下载字幕或完成听写。');
+        return;
+      }
+      await show(
+        context,
+        workId: workId,
+        workTitle: workTitle,
+        preloadedTracks: tracks,
+      );
+    } catch (_) {
+      if (context.mounted) SnackBarUtil.showError(context, '无法读取作品的本地字幕。');
+    }
+  }
+
+  static Future<List<SubtitlePolishTrackInput>> loadTracksInDirectory(
+    String directory,
+  ) => _discoverTracks(directory: directory);
+
+  static Future<List<SubtitlePolishTrackInput>> _discoverTracks({
+    int? workId,
+    String? directory,
+    String? siblingPath,
+  }) async {
+    final files = <String>{};
+    if (workId != null && workId > 0) {
+      try {
+        files.addAll(await WorkAudioCollector.librarySubtitlesForWork(workId));
+      } catch (_) {
+        // A local directory can still provide tracks if the library is unavailable.
+      }
+    }
+    if (directory != null) {
+      files.addAll(await WorkAudioCollector.subtitleFilesIn(directory));
+    }
+    if (siblingPath != null) {
+      files.addAll(
+        await WorkAudioCollector.subtitleFilesIn(
+          path.dirname(siblingPath),
+          recursive: false,
+        ),
+      );
+    }
+    final tracks = <SubtitlePolishTrackInput>[];
+    for (final file in files.map(path.normalize).toSet()) {
+      try {
+        final lines = LyricParser.parse(await File(file).readAsString());
+        if (lines.isEmpty) continue;
+        final title = directory == null
+            ? path.basename(file)
+            : path.relative(file, from: directory);
+        tracks.add(
+          SubtitlePolishTrackInput(
+            trackId: file,
+            trackTitle: title,
+            filePath: file,
+            lines: lines,
+          ),
+        );
+      } catch (_) {
+        // An unreadable subtitle should not hide other tracks.
+      }
+    }
+    return tracks;
   }
 
   @override
@@ -67,6 +162,18 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
   String? _sourceError;
   String? _polishError;
   SubtitlePolishMode _mode = SubtitlePolishMode.polishJa;
+  SubtitlePolishScope _scope = SubtitlePolishScope.chunked;
+  LLMThinkingEffort? _effort;
+  List<SubtitlePolishTrackInput> _tracks = const [];
+  final _selected = <String>{};
+  bool _loadingTracks = false;
+  bool get _workEntry =>
+      widget.preloadedTracks != null &&
+      widget.localFilePath == null &&
+      widget.initialLines == null;
+  bool get _useTrackSelection =>
+      _workEntry || _scope == SubtitlePolishScope.wholeWork;
+
   bool _running = false;
   int _done = 0;
   int _total = 0;
@@ -75,10 +182,19 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
   void initState() {
     super.initState();
     _service = widget.service ?? SubtitlePolishService();
-    final title = widget.titleHint?.trim() ?? '';
+    final title = (widget.titleHint ?? widget.workTitle)?.trim() ?? '';
     _hint = TextEditingController(text: title.length <= 80 ? title : null);
     _loadConfig();
-    _loadSource();
+    if (!_workEntry) _loadSource();
+    if (widget.preloadedTracks case final tracks?) {
+      _setTracks(tracks);
+      if (_workEntry && _tracks.isNotEmpty) {
+        _scope = SubtitlePolishScope.wholeWork;
+        _mode = SubtitlePolishMode.naturalZh;
+      }
+    } else if (widget.workId != null || widget.localFilePath != null) {
+      _loadTracks();
+    }
   }
 
   @override
@@ -129,6 +245,27 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
     });
   }
 
+  void _setTracks(List<SubtitlePolishTrackInput> tracks) {
+    final seen = <String>{};
+    _tracks = tracks.where((track) => seen.add(track.filePath)).toList();
+    _selected.addAll(_tracks.map((track) => track.filePath));
+  }
+
+  Future<void> _loadTracks() async {
+    _loadingTracks = true;
+    try {
+      final tracks = await SubtitlePolishDialog._discoverTracks(
+        workId: widget.workId,
+        siblingPath: widget.localFilePath,
+      );
+      if (mounted) setState(() => _setTracks(tracks));
+    } catch (_) {
+      // Single-track polishing is still available.
+    } finally {
+      if (mounted) setState(() => _loadingTracks = false);
+    }
+  }
+
   Future<void> _openSettings() async {
     await Navigator.of(
       context,
@@ -138,9 +275,46 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
     await _loadConfig();
   }
 
+  void _progress(int done, int total) {
+    if (!mounted) return;
+    setState(() {
+      _done = done;
+      _total = total;
+    });
+  }
+
+  Future<void> _refreshModifiedFiles(Set<String> paths) async {
+    if (paths.isEmpty) return;
+    try {
+      final library =
+          await SubtitleLibraryService.getSubtitleLibraryDirectory();
+      for (final folder in paths.map(path.dirname).toSet()) {
+        if (path.equals(library.path, folder) ||
+            path.isWithin(library.path, folder)) {
+          await SubtitleLibraryService.refreshDirectoryCache(folder);
+        }
+      }
+    } catch (_) {
+      // Saved subtitle files remain usable if the library index is unavailable.
+    }
+  }
+
+  bool _matchesLocalLyric(String? lyricUrl, String file) {
+    final local = LocalFileUrl.pathFromUrlOrPath(lyricUrl);
+    return local != null && path.equals(local, file);
+  }
+
   Future<void> _polish() async {
     final lines = _lines;
-    if (_running || lines == null || lines.isEmpty) return;
+    final selected = _tracks
+        .where((track) => _selected.contains(track.filePath))
+        .toList();
+    if (_running ||
+        (_useTrackSelection
+            ? selected.isEmpty
+            : lines == null || lines.isEmpty)) {
+      return;
+    }
 
     FocusScope.of(context).unfocus();
     final previous = ref.read(lyricControllerProvider);
@@ -152,37 +326,83 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
     });
 
     try {
-      final result = await _service.polishLines(
-        lines: lines,
-        mode: _mode,
-        contextHint: _hint.text.trim(),
-        targetFilePath: widget.localFilePath,
-        onProgress: (done, total) {
-          if (!mounted) return;
-          setState(() {
-            _done = done;
-            _total = total;
-          });
-        },
+      final hint = _hint.text.trim();
+      final results = <SubtitlePolishTrackResult>[];
+      if (_useTrackSelection &&
+          (_scope == SubtitlePolishScope.wholeWork || selected.length > 1)) {
+        final result = await _service.polishWorkTracks(
+          tracks: selected,
+          mode: _mode,
+          scope: _scope,
+          contextHint: hint,
+          thinkingEffortOverride: _effort,
+          onProgress: (done, total, _) => _progress(done, total),
+        );
+        results.addAll(result.trackResults);
+      } else {
+        final track = _useTrackSelection ? selected.single : null;
+        final result = await _service.polishLines(
+          lines: track?.lines ?? lines!,
+          mode: _mode,
+          scope: _scope,
+          contextHint: hint,
+          thinkingEffortOverride: _effort,
+          targetFilePath: track?.filePath ?? widget.localFilePath,
+          onProgress: _progress,
+        );
+        results.add(
+          SubtitlePolishTrackResult(
+            trackId: track?.trackId ?? '',
+            trackTitle: track?.trackTitle ?? '',
+            polishedLines: result.polishedLines,
+            savedPath: result.savedPath,
+            backupPath: result.backupPath,
+          ),
+        );
+      }
+      unawaited(
+        _refreshModifiedFiles({
+          for (final result in results)
+            if (result.savedPath case final file?) file,
+        }),
       );
       if (!mounted) return;
 
       final current = ref.read(lyricControllerProvider);
-      final savedPath = result.savedPath;
-      if (identical(previous.lyrics, current.lyrics) &&
-          previous.lyricUrl == current.lyricUrl) {
-        ref
-            .read(lyricControllerProvider.notifier)
-            .applyPolishedLyrics(
-              result.polishedLines,
-              savedFilePath: savedPath == null
-                  ? null
-                  : LocalFileUrl.fromPath(savedPath),
-            );
+      final unchanged =
+          identical(previous.lyrics, current.lyrics) &&
+          previous.lyricUrl == current.lyricUrl;
+      for (final result in results) {
+        final savedPath = result.savedPath;
+        final playingFileUpdated =
+            savedPath != null &&
+            _matchesLocalLyric(current.lyricUrl, savedPath);
+        if (!_useTrackSelection &&
+            unchanged &&
+            (playingFileUpdated ||
+                savedPath == null ||
+                current.lyricUrl == null)) {
+          ref
+              .read(lyricControllerProvider.notifier)
+              .applyPolishedLyrics(
+                result.polishedLines,
+                savedFilePath: savedPath == null
+                    ? null
+                    : LocalFileUrl.fromPath(savedPath),
+              );
+        } else if (playingFileUpdated) {
+          await ref
+              .read(lyricControllerProvider.notifier)
+              .loadLyricFromLocalFile(savedPath);
+          break;
+        }
       }
+      if (!mounted) return;
       SnackBarUtil.showSuccess(
         context,
-        result.backupPath == null ? '字幕润色完成' : '字幕润色完成，已备份原文件',
+        results.any((result) => result.backupPath != null)
+            ? '字幕润色完成，已备份原文件'
+            : '字幕润色完成',
       );
       Navigator.pop(context);
     } catch (_) {
@@ -194,12 +414,114 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
     }
   }
 
+  Widget _scopeControls() {
+    const labels = {
+      SubtitlePolishScope.chunked: '分段(25句)',
+      SubtitlePolishScope.wholeTrack: '整轨一次',
+      SubtitlePolishScope.wholeWork: '整部作品合并',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('润色范围'),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final scope in SubtitlePolishScope.values)
+              if (scope != SubtitlePolishScope.wholeWork || _tracks.isNotEmpty)
+                ChoiceChip(
+                  label: Text(labels[scope]!),
+                  selected: _scope == scope,
+                  onSelected: _running
+                      ? null
+                      : (_) => setState(() => _scope = scope),
+                ),
+          ],
+        ),
+        if (_loadingTracks) const Text('正在查找同作品的本地字幕…'),
+        if (_useTrackSelection) ...[
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: _running
+                    ? null
+                    : () => setState(() {
+                        _selected.addAll(
+                          _tracks.map((track) => track.filePath),
+                        );
+                      }),
+                child: const Text('全选'),
+              ),
+              TextButton(
+                onPressed: _running ? null : () => setState(_selected.clear),
+                child: const Text('取消全选'),
+              ),
+            ],
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: ListView.builder(
+              shrinkWrap: true,
+              primary: false,
+              itemCount: _tracks.length,
+              itemBuilder: (context, index) {
+                final track = _tracks[index];
+                final selected = _selected.contains(track.filePath);
+                return CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Tooltip(
+                    message: track.filePath,
+                    child: Text(
+                      track.trackTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  value: selected,
+                  onChanged: _running
+                      ? null
+                      : (_) => setState(() {
+                          if (selected) {
+                            _selected.remove(track.filePath);
+                          } else {
+                            _selected.add(track.filePath);
+                          }
+                        }),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        const Text('本次思考强度'),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final effort in LLMThinkingEffort.values)
+              ChoiceChip(
+                label: Text(effort.label),
+                selected:
+                    (_effort ??
+                        _config?.thinkingEffort ??
+                        LLMThinkingEffort.auto) ==
+                    effort,
+                onSelected: _running
+                    ? null
+                    : (_) => setState(() => _effort = effort),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
     final config = _config;
     final hasLines = _lines?.isNotEmpty ?? false;
-    final titleHint = widget.titleHint?.trim() ?? '';
+    final titleHint = (widget.titleHint ?? widget.workTitle)?.trim() ?? '';
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
     );
@@ -294,6 +616,8 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
                           _modeCard(p, mode, shape),
                           const SizedBox(height: 8),
                         ],
+                        _scopeControls(),
+                        const SizedBox(height: 8),
                         TextField(
                           controller: _hint,
                           enabled: !_running,
@@ -332,9 +656,7 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            _total == 0
-                                ? '正在润色字幕…'
-                                : '正在润色第 ${(_done + 1).clamp(1, _total)} / $_total 段…',
+                            _total == 0 ? '正在润色字幕…' : '已完成 $_done / $_total 批',
                             style: TextStyle(color: p.muted, fontSize: 12),
                           ),
                         ],
@@ -348,13 +670,21 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
                             shape: shape,
                           ),
                           onPressed:
-                              hasLines &&
+                              (_useTrackSelection
+                                      ? _selected.isNotEmpty
+                                      : hasLines) &&
                                   !_loadingConfig &&
                                   config?.hasApiKey == true &&
                                   !_running
                               ? _polish
                               : null,
-                          child: const Text('开始 AI 润色'),
+                          child: Text(
+                            widget.workId == null &&
+                                    widget.workTitle == null &&
+                                    widget.preloadedTracks == null
+                                ? '开始 AI 润色'
+                                : '开始润色',
+                          ),
                         ),
                       ],
                     ),

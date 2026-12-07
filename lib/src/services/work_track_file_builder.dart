@@ -1,4 +1,5 @@
 import '../models/work.dart';
+import '../utils/server_utils.dart';
 
 class WorkTrackFileBuilder {
   const WorkTrackFileBuilder({
@@ -17,7 +18,7 @@ class WorkTrackFileBuilder {
   }
 
   List<AudioFile> toAudioFiles(List<dynamic> files) {
-    return _toAudioFiles(files, _normalizedHost);
+    return _toAudioFiles(files, ServerUtils.normalizeServerBaseUrl(host));
   }
 
   List<AudioFile> _toAudioFiles(List<dynamic> files, String normalizedHost) {
@@ -52,25 +53,25 @@ class WorkTrackFileBuilder {
     String? hash,
     String? type,
   ) {
-    final mediaStreamUrl = file['mediaStreamUrl'];
-    if (mediaStreamUrl != null && mediaStreamUrl.toString().isNotEmpty) {
-      return mediaStreamUrl.toString();
+    if (type == 'folder') return null;
+
+    for (final key in ['mediaDownloadUrl', 'mediaStreamUrl']) {
+      final path = file[key]?.toString().trim();
+      if (path != null && path.isNotEmpty) {
+        return ServerUtils.resolveServerAssetUrl(
+          normalizedHost,
+          path,
+          token: token,
+        );
+      }
     }
 
-    if (normalizedHost.isEmpty || hash == null || type == 'folder') {
-      return null;
-    }
+    if (normalizedHost.isEmpty || hash == null) return null;
 
-    return '$normalizedHost/api/media/stream/$hash?token=$token';
-  }
-
-  String get _normalizedHost {
-    if (host.isEmpty ||
-        host.startsWith('http://') ||
-        host.startsWith('https://')) {
-      return host;
-    }
-
-    return 'https://$host';
+    return ServerUtils.resolveServerAssetUrl(
+      normalizedHost,
+      '/api/media/download/$hash',
+      token: token,
+    );
   }
 }

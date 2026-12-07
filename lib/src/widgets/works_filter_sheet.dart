@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/sort_options.dart';
+import '../providers/tag_catalog_provider.dart';
 import '../providers/works_provider.dart';
 import '../utils/age_rating.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/l10n_extensions.dart';
 import '../utils/subtitle_filter.dart';
+import 'tag_picker_sheet.dart';
 
 class WorksFilterSheet extends ConsumerStatefulWidget {
   const WorksFilterSheet({super.key});
@@ -45,6 +47,7 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
   late AgeRatingLevel? _age;
   late WorksDurationFilter _duration;
   late Set<String> _tags;
+  late Set<String> _excludedTags;
   late SubtitleFilterMode _subtitles;
   late bool _localOnly;
   late SortOrder _sort;
@@ -57,6 +60,7 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
     _age = state.ageFilter;
     _duration = state.durationFilter;
     _tags = state.selectedQuickTags.toSet();
+    _excludedTags = state.excludedTags.toSet();
     _subtitles = SubtitleFilterMode.fromValue(state.subtitleFilter);
     _localOnly = state.localSubtitleOnly;
     _sort = state.sortOption;
@@ -84,10 +88,24 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
           localSubtitleOnly: _localOnly,
           durationFilter: _duration,
           quickTags: _tags,
+          excludedTags: _excludedTags,
           sortOption: sortEnabled ? _sort : null,
           sortDirection: sortEnabled ? _direction : null,
         );
     Navigator.pop(context);
+  }
+
+  Future<void> _browseTags() async {
+    final selection = await TagPickerSheet.show(
+      context,
+      includedTags: _tags,
+      excludedTags: _excludedTags,
+    );
+    if (!mounted || selection == null) return;
+    setState(() {
+      _tags = selection.includedTags;
+      _excludedTags = selection.excludedTags;
+    });
   }
 
   void _reset() {
@@ -98,6 +116,19 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
   @override
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
+    final catalog = ref.watch(tagCatalogProvider);
+    final tags = catalog.isLoading
+        ? const <TagCatalogItem>[]
+        : catalog.asData?.value ?? const <TagCatalogItem>[];
+    final locale = Localizations.localeOf(context);
+    final displayedTags = {
+      ..._tags,
+      ..._excludedTags,
+      if (tags.isEmpty)
+        ..._quickTags
+      else
+        ...tags.take(8).map((tag) => tag.name),
+    };
     final sortEnabled =
         ref.watch(worksProvider.select((state) => state.displayMode)) ==
         DisplayMode.all;
@@ -178,23 +209,23 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
                         ),
                     ]),
                     _section(p, '快捷标签', [
-                      for (final tag in _quickTags)
-                        _chip(
-                          p,
-                          tag,
-                          _tags.any(
-                            (value) => value.toLowerCase() == tag.toLowerCase(),
-                          ),
-                          () => setState(() {
-                            final before = _tags.length;
-                            _tags.removeWhere(
-                              (value) =>
-                                  value.toLowerCase() == tag.toLowerCase(),
-                            );
-                            if (_tags.length == before) _tags.add(tag);
+                      for (final tag in displayedTags)
+                        TagSelectionChip(
+                          label: catalogTagLabel(tag, tags, locale),
+                          included: _tags.contains(tag),
+                          excluded: _excludedTags.contains(tag),
+                          onTap: () => setState(() {
+                            if (!_excludedTags.remove(tag) &&
+                                !_tags.remove(tag)) {
+                              _tags.add(tag);
+                            }
                           }),
-                          multiple: true,
                         ),
+                      TextButton.icon(
+                        onPressed: _browseTags,
+                        icon: const Icon(Icons.label_outline_rounded, size: 16),
+                        label: const Text('浏览全部标签 / 排除标签'),
+                      ),
                     ]),
                     if (sortEnabled)
                       _section(p, '排序方式', [
@@ -294,9 +325,8 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
     KikoNextPalette p,
     String label,
     bool selected,
-    VoidCallback onTap, {
-    bool multiple = false,
-  }) {
+    VoidCallback onTap,
+  ) {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(8),
     );
@@ -306,28 +336,16 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
       fontSize: 12,
     );
     final selectedColor = p.accent.withValues(alpha: 0.13);
-    return multiple
-        ? FilterChip(
-            label: Text(label),
-            labelStyle: labelStyle,
-            selected: selected,
-            onSelected: (_) => onTap(),
-            showCheckmark: false,
-            shape: shape,
-            side: side,
-            backgroundColor: p.surface2,
-            selectedColor: selectedColor,
-          )
-        : ChoiceChip(
-            label: Text(label),
-            labelStyle: labelStyle,
-            selected: selected,
-            onSelected: (_) => onTap(),
-            showCheckmark: false,
-            shape: shape,
-            side: side,
-            backgroundColor: p.surface2,
-            selectedColor: selectedColor,
-          );
+    return ChoiceChip(
+      label: Text(label),
+      labelStyle: labelStyle,
+      selected: selected,
+      onSelected: (_) => onTap(),
+      showCheckmark: false,
+      shape: shape,
+      side: side,
+      backgroundColor: p.surface2,
+      selectedColor: selectedColor,
+    );
   }
 }

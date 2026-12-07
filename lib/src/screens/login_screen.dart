@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,45 +25,15 @@ class LoginScreen extends ConsumerStatefulWidget {
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-enum _LatencyState { idle, testing, success, failure }
-
-class _LatencyResult {
-  const _LatencyResult(
-    this.state, {
-    this.latencyMs,
-    this.statusCode,
-    this.error,
-  });
-
-  final _LatencyState state;
-  final int? latencyMs;
-  final int? statusCode;
-  final String? error;
-}
-
-String _normalizedHostString(String host) {
-  var value = host.trim();
-  if (value.isEmpty) {
-    return '';
-  }
-
-  if (value.startsWith('http://')) {
-    value = value.substring(7);
-  } else if (value.startsWith('https://')) {
-    value = value.substring(8);
-  }
-
-  while (value.endsWith('/')) {
-    value = value.substring(0, value.length - 1);
-  }
-
-  return value;
-}
+String _normalizedHostString(String host) =>
+    ServerUtils.normalizeServerBaseUrl(host);
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _hostController = TextEditingController();
+  final _siteLabelController = TextEditingController();
   final _serverCookieController = TextEditingController();
   final _proxyController = TextEditingController();
   final _proxyFocusNode = FocusNode();
@@ -73,17 +42,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   bool _obscurePassword = true;
   bool _isLoading = false;
   String? _proxyErrorText;
-  late final List<String> _hostOptions;
-  String _hostValue = '';
-  final Map<String, _LatencyResult> _latencyResults = {};
+  bool _isProbing = false;
+  ServerProbeResult? _probeResult;
+
+  bool get _isBusy => _isLoading || _isProbing;
+  String get _hostValue => _normalizedHostString(_hostController.text);
+
+  String? get _siteLabel {
+    final label = _siteLabelController.text.trim();
+    return label.isEmpty ? null : label;
+  }
 
   @override
   void initState() {
     super.initState();
-    _initializeHostOptions();
-
-    final defaultHost = _normalizedHostString(KikoeruApiService.remoteHost);
-    _hostValue = defaultHost;
+    _hostController.text = _normalizedHostString(KikoeruApiService.remoteHost);
     _proxyController.text = ref.read(proxySettingsProvider).address;
     _proxyFocusNode.addListener(_handleProxyFocusChanged);
   }
@@ -92,6 +65,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void dispose() {
     _usernameController.dispose();
     _passwordController.dispose();
+    _hostController.dispose();
+    _siteLabelController.dispose();
     _serverCookieController.dispose();
     _proxyController.dispose();
     _proxyFocusNode
@@ -100,93 +75,64 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
-      return;
+  String? _validateHost(String? input) {
+    final raw = input?.trim() ?? '';
+    if (raw.isEmpty) return S.of(context).pleaseEnterServerAddress;
+
+    final uri = Uri.tryParse(_normalizedHostString(raw));
+    final explicitScheme = RegExp(
+      r'^([a-z][a-z0-9+.-]*)://',
+      caseSensitive: false,
+    ).firstMatch(raw)?.group(1)?.toLowerCase();
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.userInfo.isNotEmpty ||
+        (explicitScheme != null &&
+            explicitScheme != 'http' &&
+            explicitScheme != 'https')) {
+      return '请输入有效的 HTTP 或 HTTPS 站点地址';
     }
+    return null;
+  }
 
-    if (!await _saveProxyAddress() || !mounted) return;
+  bool _checkHost() {
+    final error = _validateHost(_hostController.text);
+    if (error == null) return true;
+    SnackBarUtil.showError(context, error);
+    return false;
+  }
 
-    setState(() => _isLoading = true);
+  Future<void> _submit() async {
+    if (_isBusy || !_formKey.currentState!.validate()) return;
 
     final username = _usernameController.text.trim();
     final password = _passwordController.text;
-    final host = _hostValue.trim();
+    final host = _hostValue;
     final serverCookie = _serverCookieController.text.trim();
+    final siteLabel = _siteLabel;
+    final isLogin = _isLogin;
+    final s = S.of(context);
 
-    if (!_isLogin) {
-      if (username.length < 5) {
-        SnackBarUtil.showError(context, S.of(context).usernameMinLength);
-        setState(() => _isLoading = false);
-        return;
-      }
-      if (password.length < 5) {
-        SnackBarUtil.showError(context, S.of(context).passwordMinLength);
-        setState(() => _isLoading = false);
-        return;
-      }
-    }
-
-    try {
-      bool success;
-      if (_isLogin) {
-        success = await ref
-            .read(authProvider.notifier)
-            .login(username, password, host, serverCookie);
-      } else {
-        success = await ref
-            .read(authProvider.notifier)
-            .register(username, password, host, serverCookie);
-      }
-
-      if (success && mounted) {
-        if (widget.isAddingAccount) {
-          // Adding account mode - just go back
-          Navigator.pop(context, true);
-          SnackBarUtil.showSuccess(
-            context,
-            S.of(context).accountAdded(username),
-          );
-        } else {
-          // Normal login - go to main screen
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (context) => const MainScreen()),
-            (route) => false, // Remove all previous routes
-          );
-        }
-      } else if (mounted) {
-        final error = ref.read(authProvider).error;
-        SnackBarUtil.showError(
-          context,
-          error ??
-              (_isLogin
-                  ? S.of(context).loginFailed
-                  : S.of(context).registerFailed),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        SnackBarUtil.showError(
-          context,
-          _isLogin ? S.of(context).loginFailed : S.of(context).registerFailed,
-        );
-      }
-    }
-
-    if (mounted) {
-      setState(() => _isLoading = false);
-    }
+    await _openSession(
+      (auth) => isLogin
+          ? auth.login(
+              username,
+              password,
+              host,
+              serverCookie,
+              siteLabel: siteLabel,
+            )
+          : auth.register(username, password, host, serverCookie, siteLabel),
+      addedMessage: s.accountAdded(username),
+      fallbackError: isLogin ? s.loginFailed : s.registerFailed,
+    );
   }
 
-  // 游客登录
   Future<void> _loginAsGuest() async {
-    // 验证服务器地址
-    if (_hostValue.trim().isEmpty) {
-      SnackBarUtil.showError(context, S.of(context).pleaseEnterServerAddress);
-      return;
-    }
+    if (_isBusy || !_checkHost()) return;
 
-    // 显示二次确认对话框
     final confirmed = await showCommonConfirmationDialog(
       context: context,
       title: S.of(context).guestModeTitle,
@@ -194,53 +140,76 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       confirmLabel: S.of(context).continueGuestMode,
       variant: ConfirmationDialogVariant.warning,
     );
+    if (!confirmed || !mounted || _isBusy) return;
 
-    // 用户取消了操作
-    if (!confirmed) {
-      return;
-    }
-
-    if (!await _saveProxyAddress() || !mounted) return;
-
-    setState(() => _isLoading = true);
-
-    final host = _hostValue.trim();
-    const guestUsername = 'guest';
-    const guestPassword = 'guest';
+    final host = _hostValue;
     final serverCookie = _serverCookieController.text.trim();
+    final siteLabel = _siteLabel;
+    final s = S.of(context);
 
+    await _openSession(
+      (auth) => auth.login(
+        'guest',
+        'guest',
+        host,
+        serverCookie,
+        siteLabel: siteLabel,
+      ),
+      addedMessage: s.guestAccountAdded,
+      fallbackError: s.guestLoginFailed,
+    );
+  }
+
+  Future<void> _connectWithoutAuth() async {
+    if (_isBusy || !_checkHost()) return;
+
+    final host = _hostValue;
+    final siteLabel = _siteLabelController.text.trim();
+    final serverCookie = _serverCookieController.text.trim();
+    await _openSession(
+      (auth) => auth.connectWithoutAuth(
+        host,
+        siteLabel: siteLabel,
+        serverCookie: serverCookie,
+      ),
+      addedMessage: '站点已添加并连接',
+      fallbackError: '免登录连接失败',
+    );
+  }
+
+  Future<void> _openSession(
+    Future<bool> Function(AuthNotifier auth) open, {
+    required String addedMessage,
+    required String fallbackError,
+  }) async {
+    FocusScope.of(context).unfocus();
+    setState(() => _isLoading = true);
     try {
-      final success = await ref
-          .read(authProvider.notifier)
-          .login(guestUsername, guestPassword, host, serverCookie);
+      if (!await _saveProxyAddress() || !mounted) return;
 
-      if (success && mounted) {
-        if (widget.isAddingAccount) {
-          // Adding account mode - just go back
-          Navigator.pop(context, true);
-          SnackBarUtil.showSuccess(context, S.of(context).guestAccountAdded);
-        } else {
-          // Normal login - go to main screen
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (context) => const MainScreen()),
-            (route) => false,
-          );
-        }
-      } else if (mounted) {
-        final error = ref.read(authProvider).error;
+      final success = await open(ref.read(authProvider.notifier));
+      if (!mounted) return;
+      if (!success) {
         SnackBarUtil.showError(
           context,
-          error ?? S.of(context).guestLoginFailed,
+          ref.read(authProvider).error ?? fallbackError,
+        );
+        return;
+      }
+
+      if (widget.isAddingAccount) {
+        SnackBarUtil.showSuccess(context, addedMessage);
+        Navigator.pop(context, true);
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const MainScreen()),
+          (route) => false,
         );
       }
-    } catch (e) {
-      if (mounted) {
-        SnackBarUtil.showError(context, S.of(context).guestLoginFailed);
-      }
-    }
-
-    if (mounted) {
-      setState(() => _isLoading = false);
+    } catch (_) {
+      if (mounted) SnackBarUtil.showError(context, fallbackError);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -249,34 +218,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _isLogin = !_isLogin;
     });
     ref.read(authProvider.notifier).clearError();
-  }
-
-  void _initializeHostOptions() {
-    final options = <String>[];
-
-    void addOption(String host) {
-      final normalized = _normalizedHostString(host);
-      if (normalized.isEmpty) {
-        return;
-      }
-      if (!options.contains(normalized)) {
-        options.add(normalized);
-      }
-    }
-
-    const preferredHosts = ServerUtils.preferredHosts;
-
-    for (final host in preferredHosts) {
-      addOption(host);
-    }
-
-    final defaultHost = _normalizedHostString(KikoeruApiService.remoteHost);
-    if (defaultHost.isNotEmpty) {
-      options.remove(defaultHost);
-      options.insert(0, defaultHost);
-    }
-
-    _hostOptions = options;
   }
 
   Future<void> _showAdvancedSettings() async {
@@ -383,6 +324,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const SizedBox(height: 16),
                 TextField(
                   controller: _serverCookieController,
+                  onChanged: (_) => _clearProbeResult(),
                   decoration: settingsDialogInputDecoration(
                     context,
                     labelText: 'Cookie',
@@ -426,197 +368,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return true;
   }
 
-  Widget _buildHostLatencyActions(BuildContext context) {
-    final normalized = _normalizedHostString(_hostValue);
-    final serverCookie = _serverCookieController.text.trim();
-    final result = normalized.isEmpty ? null : _latencyResults[normalized];
-    final isTesting = result?.state == _LatencyState.testing;
-    final statusText = normalized.isEmpty
-        ? S.of(context).enterServerAddressToTest
-        : _describeLatencyResult(result, includePlaceholder: true);
-    final color = normalized.isEmpty
-        ? Theme.of(context).colorScheme.onSurfaceVariant
-        : _latencyColorForResult(context, result);
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        TextButton.icon(
-          style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            minimumSize: const Size(0, 36),
-          ),
-          onPressed: normalized.isEmpty || isTesting
-              ? null
-              : () => _testLatencyForHost(_hostValue, serverCookie),
-          icon: isTesting
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.network_ping_outlined),
-          label: Text(
-            isTesting ? S.of(context).testing : S.of(context).testConnection,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            statusText,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: color),
-            textAlign: TextAlign.right,
-          ),
-        ),
-      ],
-    );
+  void _clearProbeResult() {
+    if (_probeResult != null) setState(() => _probeResult = null);
   }
 
-  Future<void> _testLatencyForHost(String host, [String? serverCookie]) async {
-    final normalized = _normalizedHostString(host);
-    if (normalized.isEmpty) {
-      return;
-    }
-
+  Future<void> _probeServer() async {
+    if (_isBusy || !_checkHost()) return;
+    FocusScope.of(context).unfocus();
     setState(() {
-      _latencyResults[normalized] = const _LatencyResult(_LatencyState.testing);
+      _isProbing = true;
+      _probeResult = null;
     });
-
-    final stopwatch = Stopwatch()..start();
-
+    final service = KikoeruApiService();
     try {
-      final dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 5),
-          receiveTimeout: const Duration(seconds: 5),
-          sendTimeout: const Duration(seconds: 5),
-        ),
+      if (!await _saveProxyAddress() || !mounted) return;
+      final result = await service.probeServer(
+        _hostValue,
+        serverCookie: _serverCookieController.text.trim(),
       );
+      if (mounted) setState(() => _probeResult = result);
+    } catch (_) {
+      if (mounted) SnackBarUtil.showError(context, S.of(context).connectionFailed);
+    } finally {
+      service.dispose();
+      if (mounted) setState(() => _isProbing = false);
+    }
+  }
 
-      final trimmedHost = host.trim();
-      String baseUrl;
-      if (trimmedHost.startsWith('http://') ||
-          trimmedHost.startsWith('https://')) {
-        baseUrl = trimmedHost;
-      } else {
-        if (normalized.contains('localhost') ||
-            normalized.startsWith('127.0.0.1') ||
-            normalized.startsWith('192.168.')) {
-          baseUrl = 'http://$normalized';
-        } else {
-          baseUrl = 'https://$normalized';
-        }
-      }
+  Widget _buildProbeResult(ServerProbeResult result) {
+    final theme = Theme.of(context);
+    final latency = result.latencyMs;
+    final version = result.serverVersion;
+    final error = result.error;
+    final status = result.reachable ? '站点可达' : '站点不可达';
 
-      final response = await dio.get(
-        '$baseUrl/api/health',
-        options: Options(
-          validateStatus: (status) => status != null && status < 500,
-          headers: (serverCookie != null && serverCookie.isNotEmpty)
-              ? {'Cookie': serverCookie}
-              : null,
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              latency == null ? status : '$status · $latency ms',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: result.reachable
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.error,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(result.normalizedBaseUrl),
+            Text(result.isOfficial ? '官方镜像' : '自建 Kikoeru-express'),
+            if (version != null) Text('服务器版本 $version'),
+            if (error != null)
+              Text(error)
+            else if (result.reachable)
+              Text(result.isOfficial
+                  ? '官方镜像支持账号登录或游客模式浏览'
+                  : (result.authRequired
+                      ? '需要账号密码登录'
+                      : '已检测到免鉴权模式 (auth: false)，可直接免登录连接')),
+          ],
         ),
-      );
-
-      stopwatch.stop();
-
-      if (!mounted) {
-        return;
-      }
-
-      final statusCode = response.statusCode;
-      final latency = stopwatch.elapsedMilliseconds;
-      final success =
-          statusCode != null && statusCode >= 200 && statusCode < 300;
-
-      setState(() {
-        _latencyResults[normalized] = _LatencyResult(
-          success ? _LatencyState.success : _LatencyState.failure,
-          latencyMs: latency,
-          statusCode: statusCode,
-          error: success ? null : 'HTTP ${statusCode ?? '-'}',
-        );
-      });
-    } catch (e) {
-      stopwatch.stop();
-
-      if (!mounted) {
-        return;
-      }
-
-      final statusCode = e is DioException ? e.response?.statusCode : null;
-      final message = e is DioException
-          ? (e.message ?? e.error?.toString() ?? 'Unknown error')
-          : e.toString();
-
-      setState(() {
-        _latencyResults[normalized] = _LatencyResult(
-          _LatencyState.failure,
-          statusCode: statusCode,
-          error: _shortenMessage(message),
-        );
-      });
-    }
-  }
-
-  String _describeLatencyResult(
-    _LatencyResult? result, {
-    bool includePlaceholder = false,
-  }) {
-    final s = S.of(context);
-    if (result == null) {
-      return includePlaceholder ? s.notTestedYet : '';
-    }
-
-    switch (result.state) {
-      case _LatencyState.idle:
-        return includePlaceholder ? s.notTestedYet : '';
-      case _LatencyState.testing:
-        return s.testing;
-      case _LatencyState.success:
-        final latency = result.latencyMs;
-        final statusCode = result.statusCode;
-        final latencyText = latency != null ? '$latency ms' : '- ms';
-        final statusText = statusCode != null ? 'HTTP $statusCode' : 'HTTP -';
-        return s.latencyResultDetail(latencyText, statusText);
-      case _LatencyState.failure:
-        final statusCode = result.statusCode;
-        final error = result.error;
-        final statusSuffix = statusCode != null ? ' (HTTP $statusCode)' : '';
-        if (error != null && error.isNotEmpty) {
-          return s.connectionFailedWithDetail(_shortenMessage(error));
-        }
-        return '${s.connectionFailed}$statusSuffix';
-    }
-  }
-
-  Color _latencyColorForResult(BuildContext context, _LatencyResult? result) {
-    final scheme = Theme.of(context).colorScheme;
-
-    if (result == null || result.state == _LatencyState.idle) {
-      return scheme.onSurfaceVariant;
-    }
-
-    switch (result.state) {
-      case _LatencyState.idle:
-        return scheme.onSurfaceVariant;
-      case _LatencyState.testing:
-        return scheme.primary;
-      case _LatencyState.success:
-        return scheme.secondary;
-      case _LatencyState.failure:
-        return scheme.error;
-    }
-  }
-
-  String _shortenMessage(String message, {int maxLength = 60}) {
-    if (message.length <= maxLength) {
-      return message;
-    }
-    return '${message.substring(0, maxLength)}...';
+      ),
+    );
   }
 
   @override
@@ -625,9 +441,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         MediaQuery.of(context).orientation == Orientation.landscape;
     final title = Text(
       widget.isAddingAccount
-          ? (_isLogin
-                ? S.of(context).addAccount
-                : S.of(context).registerAccount)
+          ? (_isLogin ? S.of(context).addAccount : S.of(context).registerAccount)
           : (_isLogin ? S.of(context).login : S.of(context).register),
     );
 
@@ -656,7 +470,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: TextButton.icon(
-              onPressed: _showAdvancedSettings,
+              onPressed: _isBusy ? null : _showAdvancedSettings,
               icon: const Icon(Icons.tune, size: 20),
               label: Text(S.of(context).loginAdvancedSettings),
             ),
@@ -676,7 +490,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
         child: Form(
           key: _formKey,
           child: Column(
@@ -684,25 +498,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             children: [
               // Logo/Header
               Container(
-                height: 120,
-                margin: const EdgeInsets.only(bottom: 48),
+                height: 88,
+                margin: const EdgeInsets.only(bottom: 12),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Image.asset(
                       'assets/icons/app_icon_login.png',
-                      width: 64,
-                      height: 64,
+                      width: 52,
+                      height: 52,
                       errorBuilder: (context, error, stackTrace) {
                         // 如果图片加载失败，显示默认图标
                         return Icon(
                           Icons.audiotrack,
-                          size: 64,
+                          size: 52,
                           color: Theme.of(context).colorScheme.primary,
                         );
                       },
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Text(
                       'KikoNext',
                       style: Theme.of(context).textTheme.headlineMedium
@@ -783,9 +597,85 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   // 表单字段列表
   List<Widget> _buildFormFields() {
     return [
+      TextFormField(
+        controller: _hostController,
+        enabled: !_isBusy,
+        keyboardType: TextInputType.url,
+        autocorrect: false,
+        textInputAction: TextInputAction.next,
+        decoration: InputDecoration(
+          labelText: S.of(context).serverAddress,
+          hintText: 'http://192.168.1.10:8888',
+          helperText: '支持 HTTP、HTTPS、端口和反向代理路径',
+          helperMaxLines: 2,
+          prefixIcon: const Icon(Icons.dns_outlined),
+          suffixIcon: PopupMenuButton<String>(
+            enabled: !_isBusy,
+            tooltip: '选择官方镜像',
+            icon: const Icon(Icons.arrow_drop_down),
+            itemBuilder: (_) => [
+              for (final host in ServerUtils.preferredHosts)
+                PopupMenuItem(value: host, child: Text(host)),
+            ],
+            onSelected: (host) {
+              _hostController.text = _normalizedHostString(host);
+              setState(() => _probeResult = null);
+            },
+          ),
+          border: const OutlineInputBorder(),
+        ),
+        onChanged: (_) => setState(() => _probeResult = null),
+        validator: _validateHost,
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _siteLabelController,
+        enabled: !_isBusy,
+        decoration: const InputDecoration(
+          labelText: '站点备注名（选填）',
+          prefixIcon: Icon(Icons.label_outline),
+          border: OutlineInputBorder(),
+        ),
+        textInputAction: TextInputAction.next,
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          onPressed: _isBusy ? null : _probeServer,
+          icon: _isProbing
+              ? const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.sensors),
+          label: Text(_isProbing ? S.of(context).testing : '探测站点'),
+        ),
+      ),
+      if (_probeResult case final result?) _buildProbeResult(result),
+      if (!ServerUtils.isOfficialServer(_hostValue) ||
+          (_probeResult != null &&
+              _probeResult!.reachable &&
+              !_probeResult!.authRequired &&
+              !_probeResult!.isOfficial))
+        (_probeResult?.authRequired == false
+            ? FilledButton.tonalIcon(
+                onPressed: _isBusy ? null : _connectWithoutAuth,
+                icon: const Icon(Icons.link),
+                label: const Text('免登录直连（无需账号）'),
+              )
+            : OutlinedButton.icon(
+                onPressed: _isBusy ? null : _connectWithoutAuth,
+                icon: const Icon(Icons.link),
+                label: const Text('免登录直连（无需账号）'),
+              )),
+      if (_isLoading) const LinearProgressIndicator(),
+      const SizedBox(height: 12),
+
       // Username field
       TextFormField(
         controller: _usernameController,
+        enabled: !_isBusy,
         autofillHints: const [AutofillHints.username],
         decoration: InputDecoration(
           labelText: S.of(context).username,
@@ -809,6 +699,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       // Password field
       TextFormField(
         controller: _passwordController,
+        enabled: !_isBusy,
         autofillHints: const [AutofillHints.password],
         obscureText: _obscurePassword,
         decoration: InputDecoration(
@@ -840,62 +731,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       const SizedBox(height: 16),
 
-      // Host field with dropdown/autocomplete
-      Autocomplete<String>(
-        initialValue: TextEditingValue(text: _hostValue),
-        optionsBuilder: (textEditingValue) {
-          // 始终显示所有推荐选项
-          return _hostOptions;
-        },
-        fieldViewBuilder:
-            (context, textEditingController, focusNode, onFieldSubmitted) {
-              return TextFormField(
-                controller: textEditingController,
-                focusNode: focusNode,
-                decoration: InputDecoration(
-                  labelText: S.of(context).serverAddress,
-                  prefixIcon: const Icon(Icons.dns),
-                  border: const OutlineInputBorder(),
-                ),
-                keyboardType: TextInputType.url,
-                onChanged: (value) {
-                  setState(() {
-                    _hostValue = value;
-                  });
-                },
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return S.of(context).pleaseEnterServerAddress;
-                  }
-                  return null;
-                },
-                textInputAction: TextInputAction.next,
-                onFieldSubmitted: (_) => _submit(),
-              );
-            },
-        onSelected: (selection) {
-          setState(() {
-            _hostValue = selection;
-          });
-        },
-      ),
-
-      const SizedBox(height: 8),
-      _buildHostLatencyActions(context),
-
-      const SizedBox(height: 12),
-
-      // Submit button
       FilledButton(
-        onPressed: _isLoading ? null : _submit,
+        onPressed: _isBusy ? null : _submit,
         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-        child: _isLoading
-            ? const SizedBox(
-                height: 20,
-                width: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Text(_isLogin ? S.of(context).login : S.of(context).register),
+        child: Text(_isLogin ? S.of(context).login : S.of(context).register),
       ),
 
       const SizedBox(height: 12),
@@ -903,7 +742,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       // Guest login button (only show in login mode)
       if (_isLogin)
         OutlinedButton.icon(
-          onPressed: _isLoading ? null : _loginAsGuest,
+          onPressed: _isBusy ? null : _loginAsGuest,
           icon: const Icon(Icons.person_outline),
           label: Text(S.of(context).guestMode),
           style: OutlinedButton.styleFrom(
@@ -916,7 +755,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
       // Toggle mode button
       TextButton(
-        onPressed: _toggleMode,
+        onPressed: _isBusy ? null : _toggleMode,
         child: Text(
           _isLogin
               ? S.of(context).noAccountTapToRegister

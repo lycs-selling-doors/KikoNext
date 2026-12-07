@@ -15,11 +15,7 @@ import '../utils/paged_collection.dart';
 import '../utils/persistent_enum_preference.dart';
 
 // Layout types for search results
-enum SearchLayoutType {
-  list,
-  smallGrid,
-  bigGrid,
-}
+enum SearchLayoutType { list, smallGrid, bigGrid }
 
 // Extension to convert SearchLayoutType to LayoutType
 extension SearchLayoutTypeExtension on SearchLayoutType {
@@ -37,6 +33,8 @@ extension SearchLayoutTypeExtension on SearchLayoutType {
 
 // Search result state
 class SearchResultState extends Equatable {
+  static const _unchanged = Object();
+
   final List<Work> works;
   final List<Work> rawWorks;
   final bool isLoading;
@@ -47,6 +45,7 @@ class SearchResultState extends Equatable {
   final int currentPage;
   final int totalCount;
   final bool hasMore;
+  final bool canScanMore;
   final SearchLayoutType layoutType;
   final SortOrder sortOption;
   final SortDirection sortDirection;
@@ -71,6 +70,7 @@ class SearchResultState extends Equatable {
     this.currentPage = 1,
     this.totalCount = 0,
     this.hasMore = true,
+    this.canScanMore = false,
     this.layoutType = SearchLayoutType.bigGrid,
     this.sortOption = SortOrder.release,
     this.sortDirection = SortDirection.desc,
@@ -91,13 +91,14 @@ class SearchResultState extends Equatable {
     int? currentPage,
     int? totalCount,
     bool? hasMore,
+    bool? canScanMore,
     SearchLayoutType? layoutType,
     SortOrder? sortOption,
     SortDirection? sortDirection,
     int? subtitleFilter,
     int? basePageSize,
     String? keyword,
-    Map<String, dynamic>? searchParams,
+    Object? searchParams = _unchanged,
   }) {
     return SearchResultState(
       works: works ?? this.works,
@@ -110,36 +111,40 @@ class SearchResultState extends Equatable {
       currentPage: currentPage ?? this.currentPage,
       totalCount: totalCount ?? this.totalCount,
       hasMore: hasMore ?? this.hasMore,
+      canScanMore: canScanMore ?? this.canScanMore,
       layoutType: layoutType ?? this.layoutType,
       sortOption: sortOption ?? this.sortOption,
       sortDirection: sortDirection ?? this.sortDirection,
       subtitleFilter: subtitleFilter ?? this.subtitleFilter,
       basePageSize: basePageSize ?? this.basePageSize,
       keyword: keyword ?? this.keyword,
-      searchParams: searchParams ?? this.searchParams,
+      searchParams: identical(searchParams, _unchanged)
+          ? this.searchParams
+          : searchParams as Map<String, dynamic>?,
     );
   }
 
   @override
   List<Object?> get props => [
-        works,
-        rawWorks,
-        isLoading,
-        isRefreshing,
-        isLoadingMore,
-        error,
-        loadMoreError,
-        currentPage,
-        totalCount,
-        hasMore,
-        layoutType,
-        sortOption,
-        sortDirection,
-        subtitleFilter,
-        basePageSize,
-        keyword,
-        searchParams,
-      ];
+    works,
+    rawWorks,
+    isLoading,
+    isRefreshing,
+    isLoadingMore,
+    error,
+    loadMoreError,
+    currentPage,
+    totalCount,
+    hasMore,
+    canScanMore,
+    layoutType,
+    sortOption,
+    sortDirection,
+    subtitleFilter,
+    basePageSize,
+    keyword,
+    searchParams,
+  ];
 }
 
 // Search result notifier
@@ -156,7 +161,7 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
   );
 
   SearchResultNotifier(this._apiService, this._ref, {int initialPageSize = 20})
-      : super(SearchResultState(basePageSize: initialPageSize)) {
+    : super(SearchResultState(basePageSize: initialPageSize)) {
     _loadLayoutPreference();
   }
 
@@ -180,6 +185,8 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
       keyword: keyword,
       searchParams: searchParams,
       currentPage: 1,
+      totalCount: 0,
+      hasMore: true,
       works: [],
       rawWorks: [],
     );
@@ -203,86 +210,107 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
     final requestToken = _requestGate.begin(supersede: supersede);
     if (requestToken == null) return;
 
-    final page = targetPage ?? state.currentPage;
+    final request = state;
+    final pageSize = request.pageSize;
+    var page = targetPage ?? (append ? request.currentPage + 1 : 1);
+    final vaId = request.searchParams?['vaId'];
+    final tagId = request.searchParams?['tagId'];
+    var rawWorks = append ? request.rawWorks : const <Work>[];
+    final existingIds = append
+        ? request.works.map((work) => work.id).toSet()
+        : const <int>{};
+    var loadedPages = 0;
+
     state = state.copyWith(
       isLoading: true,
       isRefreshing: !append,
       isLoadingMore: append,
-      error: null,
-      loadMoreError: null,
+      canScanMore: false,
     );
 
     try {
-      Map<String, dynamic> result;
-      const serverSubtitleParam = 0;
+      var hasNewResults = false;
+      do {
+        Map<String, dynamic> result;
+        if (vaId != null) {
+          result = await _apiService.getWorksByVa(
+            vaId: vaId,
+            page: page,
+            pageSize: pageSize,
+            order: request.sortOption.value,
+            sort: request.sortDirection.value,
+            subtitle: 0,
+          );
+        } else if (tagId != null) {
+          result = await _apiService.getWorksByTag(
+            tagId: tagId,
+            page: page,
+            pageSize: pageSize,
+            order: request.sortOption.value,
+            sort: request.sortDirection.value,
+            subtitle: 0,
+          );
+        } else {
+          result = await _apiService.searchWorks(
+            keyword: request.keyword,
+            page: page,
+            pageSize: pageSize,
+            order: request.sortOption.value,
+            sort: request.sortDirection.value,
+            subtitle: 0,
+          );
+        }
+        if (!mounted || !_requestGate.isCurrent(requestToken)) return;
 
-      if (state.searchParams?.containsKey('vaId') == true) {
-        result = await _apiService.getWorksByVa(
-          vaId: state.searchParams!['vaId'],
-          page: page,
-          pageSize: state.pageSize,
-          order: state.sortOption.value,
-          sort: state.sortDirection.value,
-          subtitle: serverSubtitleParam,
+        final pageWorks = (result['works'] as List).map(
+          (json) => Work.fromJson(json),
         );
-      } else if (state.searchParams?.containsKey('tagId') == true) {
-        result = await _apiService.getWorksByTag(
-          tagId: state.searchParams!['tagId'],
-          page: page,
-          pageSize: state.pageSize,
-          order: state.sortOption.value,
-          sort: state.sortDirection.value,
-          subtitle: serverSubtitleParam,
+        final entries = pageWorks.toList();
+        rawWorks = mergePagedItems(
+          existing: rawWorks,
+          incoming: entries,
+          idOf: (work) => work.id,
         );
-      } else {
-        result = await _apiService.searchWorks(
-          keyword: state.keyword,
-          page: page,
-          pageSize: state.pageSize,
-          order: state.sortOption.value,
-          sort: state.sortDirection.value,
-          subtitle: serverSubtitleParam,
+        final filteredWorks = _filterWorks(
+          rawWorks,
+          _ref.read(blockedItemsProvider),
         );
-      }
-
-      if (!_requestGate.isCurrent(requestToken)) return;
-
-      final pageWorks =
-          (result['works'] as List).map((json) => Work.fromJson(json)).toList();
-      final rawWorks = mergePagedItems<Work, int>(
-        existing: const [],
-        incoming: pageWorks,
-        idOf: (work) => work.id,
-        replace: true,
-      );
-      final blockedItems = _ref.read(blockedItemsProvider);
-      final filteredWorks = _filterWorks(rawWorks, blockedItems);
-      final pagination = result['pagination'] as Map<String, dynamic>?;
-      final totalCount = pagination?['totalCount'] ?? pageWorks.length;
-      final totalPages =
-          totalCount > 0 ? (totalCount / state.pageSize).ceil() : 1;
+        final pagination = result['pagination'] as Map?;
+        final count = int.tryParse('${pagination?['totalCount']}');
+        final hasMore =
+            entries.isNotEmpty &&
+            (count != null && count > 0
+                ? rawWorks.length < count && page * pageSize < count
+                : entries.length >= pageSize);
+        hasNewResults = filteredWorks.any(
+          (work) => !existingIds.contains(work.id),
+        );
+        loadedPages++;
+        state = state.copyWith(
+          works: filteredWorks,
+          rawWorks: rawWorks,
+          currentPage: page,
+          totalCount: count ?? rawWorks.length,
+          hasMore: hasMore,
+        );
+        page++;
+      } while (state.hasMore && !hasNewResults && loadedPages < 5);
 
       state = state.copyWith(
-        works: filteredWorks,
-        rawWorks: rawWorks,
-        currentPage: page,
-        totalCount: totalCount,
-        hasMore: page < totalPages,
         isLoading: false,
         isRefreshing: false,
         isLoadingMore: false,
-        error: null,
-        loadMoreError: null,
+        canScanMore: state.hasMore && !hasNewResults,
       );
     } catch (e) {
-      if (!_requestGate.isCurrent(requestToken)) return;
-      final message = e.toString();
+      if (!mounted || !_requestGate.isCurrent(requestToken)) return;
+      final retryMore = append || loadedPages > 0;
       state = state.copyWith(
         isLoading: false,
         isRefreshing: false,
         isLoadingMore: false,
-        error: append ? null : message,
-        loadMoreError: append ? message : null,
+        error: retryMore ? null : e.toString(),
+        loadMoreError: retryMore ? e.toString() : null,
       );
     } finally {
       _requestGate.complete(requestToken);
@@ -327,17 +355,11 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
     }).toList();
   }
 
-  Future<void> goToPage(int page) async {
-    await loadResults(targetPage: page);
-  }
-
-  Future<void> refresh() async {
-    await loadResults(targetPage: state.currentPage, supersede: true);
-  }
+  Future<void> refresh() => loadResults(targetPage: 1, supersede: true);
 
   Future<void> loadMore() async {
     if (state.isLoading || !state.hasMore) return;
-    await loadResults(targetPage: state.currentPage + 1);
+    await loadResults(append: true);
   }
 
   void toggleLayoutType() {
@@ -354,29 +376,14 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
       SubtitleFilterMode.fromValue(state.subtitleFilter).isActive;
 
   void toggleSubtitleFilter() {
-    final currentPage = state.currentPage;
-    final oldFilterMode = SubtitleFilterMode.fromValue(state.subtitleFilter);
-    final newFilterMode = oldFilterMode.next;
-    final newFilter = newFilterMode.value;
-
-    int newPage;
-    if (oldFilterMode == SubtitleFilterMode.all && newFilterMode.isActive) {
-      newPage = ((currentPage + 1) / 2).ceil();
-    } else if (oldFilterMode.isActive &&
-        newFilterMode == SubtitleFilterMode.all) {
-      newPage = (currentPage * 2) - 1;
-    } else {
-      newPage = currentPage;
-    }
-    newPage = newPage.clamp(1, 9999);
-
+    final filter = SubtitleFilterMode.fromValue(state.subtitleFilter).next;
     state = state.copyWith(
-      subtitleFilter: newFilter,
-      currentPage: newPage,
+      subtitleFilter: filter.value,
+      currentPage: 1,
       works: [],
       rawWorks: [],
     );
-    loadResults(targetPage: newPage, supersede: true);
+    unawaited(refresh());
   }
 
   void updateSort(SortOrder option, SortDirection direction) {
@@ -394,30 +401,33 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
 // Provider
 final searchResultProvider =
     StateNotifierProvider<SearchResultNotifier, SearchResultState>((ref) {
-  final apiService = ref.watch(kikoeruApiServiceProvider);
-  final pageSize = ref.read(pageSizeProvider);
-  final notifier =
-      SearchResultNotifier(apiService, ref, initialPageSize: pageSize);
+      final apiService = ref.watch(kikoeruApiServiceProvider);
+      final pageSize = ref.read(pageSizeProvider);
+      final notifier = SearchResultNotifier(
+        apiService,
+        ref,
+        initialPageSize: pageSize,
+      );
 
-  ref.listen(pageSizeProvider, (previous, next) {
-    if (previous != next) {
-      notifier.updatePageSize(next);
-    }
-  });
+      ref.listen(pageSizeProvider, (previous, next) {
+        if (previous != next) {
+          notifier.updatePageSize(next);
+        }
+      });
 
-  // 监听屏蔽列表变化，重新过滤
-  ref.listen(blockedItemsProvider, (previous, next) {
-    if (previous != next) {
-      notifier.reapplyFilters();
-    }
-  });
+      // 监听屏蔽列表变化，重新过滤
+      ref.listen(blockedItemsProvider, (previous, next) {
+        if (previous != next) {
+          notifier.reapplyFilters();
+        }
+      });
 
-  // 监听本地字幕库变化，当字幕筛选开启时重新过滤
-  ref.listen(subtitleLibraryProvider, (previous, next) {
-    if (previous != next && notifier.isSubtitleFilterActive) {
-      notifier.reapplyFilters();
-    }
-  });
+      // 监听本地字幕库变化，当字幕筛选开启时重新过滤
+      ref.listen(subtitleLibraryProvider, (previous, next) {
+        if (previous != next && notifier.isSubtitleFilterActive) {
+          notifier.reapplyFilters();
+        }
+      });
 
-  return notifier;
-});
+      return notifier;
+    });

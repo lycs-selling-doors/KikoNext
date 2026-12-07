@@ -12,6 +12,11 @@ import 'package:share_plus/share_plus.dart';
 import '../../l10n/app_localizations.dart';
 import '../models/work.dart';
 import '../providers/auth_provider.dart';
+import '../providers/settings_provider.dart';
+import '../services/work_audio_collector.dart';
+import '../utils/file_tree_utils.dart';
+import '../widgets/subtitle_polish_dialog.dart';
+import '../widgets/whole_work_asr_sheet.dart';
 import '../providers/work_detail_display_provider.dart';
 import '../services/translation_service.dart';
 import '../services/download_service.dart';
@@ -60,6 +65,65 @@ class _OfflineWorkDetailScreenState
   String? _translatedTitle; // 翻译后的标题
   bool _showTranslation = false; // 是否显示翻译
   bool _isTranslating = false; // 是否正在翻译
+
+  bool _openingWorkSubtitleAction = false;
+
+  Future<void> _openWorkSubtitleAction(
+    Work work, {
+    required bool polish,
+  }) async {
+    if (_openingWorkSubtitleAction) return;
+    setState(() => _openingWorkSubtitleAction = true);
+    final downloads = DownloadService.instance;
+    final formats = ref.read(audioFormatPreferenceProvider).priority;
+    try {
+      final directory =
+          widget.localWorkDirPath ??
+          (await downloads.getWorkDirectory(work.id)).path;
+      if (!mounted) return;
+      if (polish) {
+        await SubtitlePolishDialog.showForWork(
+          context,
+          workId: work.id,
+          workTitle: work.title,
+          localDirectory: directory,
+        );
+        return;
+      }
+
+      final resolver = WorkAudioCollector.downloadResolver(
+        resolveDownloadedPath: downloads.getDownloadedFilePath,
+        downloadRootPath: () async =>
+            (await downloads.getDownloadDirectory()).path,
+      );
+      final tree = widget.fileTree ?? work.children ?? const [];
+      final items = await WorkAudioCollector.collectFromOfflineWork(
+        work: work,
+        tree: tree,
+        workDir: directory,
+        urlResolver: resolver,
+      );
+      if (!mounted) return;
+      if (items.isEmpty) {
+        SnackBarUtil.showError(context, '没有找到可听写的音轨。');
+        return;
+      }
+      final mainFolder = FileTreeUtils.identifyMainFolder(tree, formats)?.path;
+      await WholeWorkAsrSheet.show(
+        context,
+        work: work,
+        items: items,
+        currentFolderPath: items.any((item) => item.folderPath == mainFolder)
+            ? mainFolder ?? ''
+            : '',
+      );
+    } catch (_) {
+      if (mounted) SnackBarUtil.showError(context, '无法读取作品文件。');
+    } finally {
+      await Future<void>.delayed(kThemeAnimationDuration);
+      if (mounted) setState(() => _openingWorkSubtitleAction = false);
+    }
+  }
 
   // 翻译标题
   Future<void> _translateTitle() async {
@@ -294,11 +358,21 @@ class _OfflineWorkDetailScreenState
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: systemOverlayStyle,
       child: GlobalAudioPlayerWrapper(
+        suppressLiquidGlassMiniPlayer: _openingWorkSubtitleAction,
         child: Scaffold(
           floatingActionButton: const DownloadFab(),
           appBar: ScrollableAppBar(
             systemOverlayStyle: systemOverlayStyle,
             actions: [
+              PopupMenuButton<bool>(
+                tooltip: '作品字幕工具',
+                onSelected: (polish) =>
+                    _openWorkSubtitleAction(widget.work, polish: polish),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: false, child: Text('整部作品听写')),
+                  PopupMenuItem(value: true, child: Text('整部作品 AI 汉化')),
+                ],
+              ),
               IconButton(
                 icon: const Icon(Icons.archive_outlined),
                 tooltip: S.of(context).exportAsZip,

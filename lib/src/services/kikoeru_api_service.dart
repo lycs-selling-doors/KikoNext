@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import '../models/work.dart';
 import '../utils/server_utils.dart';
-import '../services/storage_service.dart';
 import 'cache_service.dart';
 import 'log_service.dart';
 
@@ -12,19 +11,54 @@ final _log = LogService.instance;
 
 void _logOutput(Object? object) => _log.captureOutput(object.toString());
 
+class ServerProbeResult {
+  const ServerProbeResult({
+    required this.reachable,
+    required this.normalizedBaseUrl,
+    required this.isOfficial,
+    required this.authRequired,
+    this.latencyMs,
+    this.serverVersion,
+    this.error,
+  });
+
+  final bool reachable;
+  final int? latencyMs;
+  final String normalizedBaseUrl;
+  final bool isOfficial;
+  final bool authRequired;
+  final String? serverVersion;
+  final String? error;
+}
+
 class KikoeruApiService {
   static const String remoteHost = ServerUtils.defaultRemoteHost;
   static const String localHost = ServerUtils.defaultLocalHost;
 
-  late Dio _dio;
-  String? _token;
-  String? _host;
+  final Dio _dio = Dio();
+  final bool _trackActiveHost;
+  String? _sessionToken;
+  String? _serverCookie;
+  String _host = '';
+
+  String? get _token => _sessionToken;
+
+  set _token(String? token) {
+    _sessionToken = token;
+    if (token == null || token.isEmpty) {
+      _dio.options.headers.remove('Authorization');
+    } else {
+      _dio.options.headers['Authorization'] = 'Bearer $token';
+    }
+  }
+
   int _subtitle = 0; // 1: 带字幕, 0: 不限制 (默认显示所有作品)
   String _order = 'create_date';
   String _sort = 'desc'; // 默认降序排列
 
-  KikoeruApiService() {
-    _dio = Dio();
+  KikoeruApiService() : this._(true);
+
+  KikoeruApiService._(this._trackActiveHost) {
     _setupInterceptors();
   }
 
@@ -32,33 +66,11 @@ class KikoeruApiService {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
-          // 仅在访问官方服务器时设置浏览器 UA，自建服务器使用应用标识
-          if (ServerUtils.isOfficialServer(_host)) {
-            options.headers['User-Agent'] =
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
-            options.headers['Referer'] = 'https://www.asmr.one/';
-            options.headers['Origin'] = 'https://www.asmr.one';
-          } else {
-            options.headers['User-Agent'] = 'KikoFlu';
-          }
-          // Dart HttpClient 默认支持 gzip，显式声明可确保服务器知晓
-          options.headers['Accept-Encoding'] = 'gzip';
-
-          // 如果配置了服务器Cookie则添加到请求头中
-          options.headers.addAll(StorageService.serverCookieHeaders);
-
-          // Add Authorization header if token exists
-          // Only exclude for POST requests to auth endpoints (login/register)
-          if (_token != null && _token!.isNotEmpty) {
-            final isLoginRequest = options.method == 'POST' &&
-                options.path.contains('/api/auth/me');
-            final isSignupRequest = options.method == 'POST' &&
-                (options.path.contains('/api/auth/signup') ||
-                    options.path.contains('/api/auth/reg'));
-
-            if (!isLoginRequest && !isSignupRequest) {
-              options.headers['Authorization'] = 'Bearer $_token';
-            }
+          if (options.method == 'POST' &&
+              (options.path.contains('/api/auth/me') ||
+                  options.path.contains('/api/auth/signup') ||
+                  options.path.contains('/api/auth/reg'))) {
+            options.headers.remove('Authorization');
           }
 
           options.connectTimeout = const Duration(seconds: 15);
@@ -94,8 +106,8 @@ class KikoeruApiService {
 
     _dio.interceptors.add(
       LogInterceptor(
-        requestBody: true,
-        responseBody: true,
+        requestHeader: false,
+        responseHeader: false,
         logPrint: (object) {
           // Custom logging if needed
           _logOutput(object);
@@ -104,25 +116,33 @@ class KikoeruApiService {
     );
   }
 
-  void init(String token, String host) {
-    _token = token;
-    // Handle host configuration properly
-    if (host.startsWith('http://') || host.startsWith('https://')) {
-      _host = host;
-    } else {
-      // For remote hosts, use HTTPS; for localhost, use HTTP
-      if (host.contains('localhost') ||
-          host.startsWith('127.0.0.1') ||
-          host.startsWith('192.168.')) {
-        _host = 'http://$host';
-      } else {
-        _host = 'https://$host';
-      }
-    }
-    _dio.options.baseUrl = _host!;
+  /// Creates a client for validating credentials before publishing a session.
+  KikoeruApiService createSessionClient() => KikoeruApiService._(false);
 
-    _logOutput(
-        '[API] Initialized - host: $_host, token: ${token.isEmpty ? "empty" : "exists (${token.length} chars)"}');
+  void init(String? token, String? host, {String? serverCookie}) {
+    _serverCookie = serverCookie;
+    _configureHost(host ?? '');
+    _token = token;
+  }
+
+  void _configureHost(String host) {
+    _host = ServerUtils.normalizeServerBaseUrl(host);
+    _dio.options.baseUrl = _host;
+    _dio.options.headers = _serverHeaders(_host, _serverCookie);
+    if (_trackActiveHost) CacheService.setActiveServerHost(_host);
+  }
+
+  static Map<String, dynamic> _serverHeaders(String host, String? cookie) {
+    final official = ServerUtils.isOfficialServer(host);
+    return {
+      'User-Agent': official
+          ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36'
+          : 'KikoFlu',
+      if (official) 'Referer': 'https://www.asmr.one/',
+      if (official) 'Origin': 'https://www.asmr.one',
+      'Accept-Encoding': 'gzip',
+      if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+    };
   }
 
   // Setters for configuration
@@ -145,25 +165,112 @@ class KikoeruApiService {
     return connectivityResult != ConnectivityResult.none;
   }
 
-  // Test if a host is reachable
-  Future<bool> testHostConnection(String host) async {
+  Future<bool> testHostConnection(String host) async =>
+      (await probeServer(host)).reachable;
+
+  Future<ServerProbeResult> probeServer(
+    String rawHost, {
+    String? serverCookie,
+  }) async {
+    final baseUrl = ServerUtils.normalizeServerBaseUrl(rawHost);
+    final official = ServerUtils.isOfficialServer(baseUrl);
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || !uri.hasAuthority || uri.host.isEmpty) {
+      return ServerProbeResult(
+        reachable: false,
+        normalizedBaseUrl: baseUrl,
+        isOfficial: official,
+        authRequired: true,
+        error: '服务器地址无效',
+      );
+    }
+
+    // Dio uses the app's global HttpOverrides for proxy routing.
+    final probe = Dio(BaseOptions(
+      baseUrl: baseUrl,
+      connectTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 6),
+      followRedirects: false,
+      validateStatus: (_) => true,
+      headers: _serverHeaders(baseUrl, serverCookie),
+    ));
+
+    Future<(Response<dynamic>?, int)> request(String path) async {
+      final stopwatch = Stopwatch()..start();
+      try {
+        final response = await probe.get(path);
+        return (response, stopwatch.elapsedMilliseconds);
+      } on DioException catch (e) {
+        return (e.response, stopwatch.elapsedMilliseconds);
+      }
+    }
+
     try {
-      final testDio = Dio();
-      testDio.options.connectTimeout = const Duration(seconds: 3);
-      testDio.options.receiveTimeout = const Duration(seconds: 3);
-
-      final testHost = host.startsWith('http') ? host : 'https://$host';
-
-      await testDio.get(
-        '$testHost/api/health',
-        options: Options(
-          validateStatus: (status) => status! < 500, // Accept any status < 500
+      final results = await Future.wait([
+        request('/api/health'),
+        request('/api/version'),
+        request('/api/works?page=1&pageSize=1'),
+      ]);
+      final version = results[1];
+      final works = results[2];
+      final reachable = results.any((result) => result.$1 != null);
+      final latency = results.firstWhere(
+        (result) => result.$1 != null && result.$1!.statusCode != 404,
+        orElse: () => results.firstWhere(
+          (result) => result.$1 != null,
+          orElse: () => works,
         ),
       );
-      return true;
-    } catch (e) {
-      _logOutput('Host connection test failed for $host: $e');
-      return false;
+
+      String? serverVersion;
+      if (version.$1?.statusCode == 200) {
+        final body = _probePayload(version.$1?.data);
+        final value = body is Map ? body['version'] : body;
+        if (value is String && value.isNotEmpty && !value.startsWith('<')) {
+          serverVersion = value;
+        }
+      }
+
+      final body = _probePayload(works.$1?.data);
+      final worksArePublic = works.$1?.statusCode == 200 &&
+          (body is List ||
+              (body is Map &&
+                  (body.containsKey('works') ||
+                      body.containsKey('pagination'))));
+      bool requiresLogin = _isAuthDenied(works.$1);
+      if (reachable && !worksArePublic && !requiresLogin) {
+        final auth = await request('/api/auth/me');
+        requiresLogin = _isAuthDenied(auth.$1);
+      }
+
+      return ServerProbeResult(
+        reachable: reachable,
+        latencyMs: reachable ? latency.$2 : null,
+        normalizedBaseUrl: baseUrl,
+        isOfficial: official,
+        authRequired: !worksArePublic,
+        serverVersion: serverVersion,
+        error: !reachable
+            ? '无法连接到服务器'
+            : !worksArePublic && !requiresLogin
+                ? '无法确认服务器是否支持免登录访问，请检查服务器地址及 API 路径'
+                : null,
+      );
+    } finally {
+      probe.close(force: true);
+    }
+  }
+
+  static bool _isAuthDenied(Response<dynamic>? response) =>
+      response?.statusCode == 401 || response?.statusCode == 403;
+
+  static Object? _probePayload(Object? body) {
+    if (body is! String) return body;
+    final text = body.trim();
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return text;
     }
   }
 
@@ -245,20 +352,8 @@ class KikoeruApiService {
   // Authentication APIs
   Future<Map<String, dynamic>> login(
       String username, String password, String host) async {
-    // Set up host first without token
-    if (host.startsWith('http://') || host.startsWith('https://')) {
-      _host = host;
-    } else {
-      // For remote hosts, use HTTPS; for localhost, use HTTP
-      if (host.contains('localhost') ||
-          host.startsWith('127.0.0.1') ||
-          host.startsWith('192.168.')) {
-        _host = 'http://$host';
-      } else {
-        _host = 'https://$host';
-      }
-    }
-    _dio.options.baseUrl = _host!;
+    _configureHost(host);
+    _token = null;
 
     if (_isOfficialServer) {
       return _loginOfficial(username, password);
@@ -313,20 +408,8 @@ class KikoeruApiService {
     // This ensures we can restore it if registration fails
     final originalToken = _token;
 
-    // Set up host first without token
-    if (host.startsWith('http://') || host.startsWith('https://')) {
-      _host = host;
-    } else {
-      // For remote hosts, use HTTPS; for localhost, use HTTP
-      if (host.contains('localhost') ||
-          host.startsWith('127.0.0.1') ||
-          host.startsWith('192.168.')) {
-        _host = 'http://$host';
-      } else {
-        _host = 'https://$host';
-      }
-    }
-    _dio.options.baseUrl = _host!;
+    _configureHost(host);
+    _token = null;
 
     if (_isOfficialServer) {
       return _registerOfficial(username, password, originalToken);
@@ -553,7 +636,17 @@ class KikoeruApiService {
             '/api/works',
             queryParameters: queryParams,
           );
-          return response.data;
+          final data = response.data;
+          if (data is List) {
+            return {
+              'works': data,
+              'pagination': {
+                'totalCount':
+                    (p - 1) * 12 + data.length + (data.length == 12 ? 1 : 0),
+              },
+            };
+          }
+          return data;
         } catch (e) {
           throw KikoeruApiException('Failed to get works', e);
         }
@@ -753,10 +846,12 @@ class KikoeruApiService {
 
   Future<Map<String, dynamic>> _getWorkOfficial(int workId,
       {required bool forceRefresh}) async {
+    final host = _host;
     try {
       // 1. 先检查缓存
       if (!forceRefresh) {
-        final cachedData = await CacheService.getCachedWorkDetail(workId);
+        final cachedData =
+            await CacheService.getCachedWorkDetail(workId, host: host);
         if (cachedData != null) {
           _logOutput('[API] 作品详情缓存命中: $workId');
           return cachedData;
@@ -767,11 +862,12 @@ class KikoeruApiService {
       _logOutput(forceRefresh
           ? '[API] 强制刷新作品详情: $workId'
           : '[API] 作品详情缓存未命中，从网络获取: $workId');
+      if (host != _host) throw StateError('Server changed during cache lookup');
       final response = await _dio.get('/api/work/$workId?v=2');
       final data = response.data as Map<String, dynamic>;
 
       // 3. 保存到缓存
-      await CacheService.cacheWorkDetail(workId, data);
+      await CacheService.cacheWorkDetail(workId, data, host: host);
 
       return data;
     } catch (e) {
@@ -781,10 +877,12 @@ class KikoeruApiService {
 
   Future<Map<String, dynamic>> _getWorkCustom(int workId,
       {required bool forceRefresh}) async {
+    final host = _host;
     try {
       // 1. 先检查缓存
       if (!forceRefresh) {
-        final cachedData = await CacheService.getCachedWorkDetail(workId);
+        final cachedData =
+            await CacheService.getCachedWorkDetail(workId, host: host);
         if (cachedData != null) {
           _logOutput('[API] 作品详情缓存命中: $workId');
           return cachedData;
@@ -795,11 +893,12 @@ class KikoeruApiService {
       _logOutput(forceRefresh
           ? '[API] 强制刷新作品详情: $workId'
           : '[API] 作品详情缓存未命中，从网络获取: $workId');
+      if (host != _host) throw StateError('Server changed during cache lookup');
       final metadataResponse = await _dio.get('/api/work/$workId');
       final data = metadataResponse.data as Map<String, dynamic>;
 
       // 3. 保存到缓存
-      await CacheService.cacheWorkDetail(workId, data);
+      await CacheService.cacheWorkDetail(workId, data, host: host);
 
       return data;
     } catch (e) {
@@ -1003,169 +1102,201 @@ class KikoeruApiService {
         effectiveOrder = 'release';
       }
 
-      // Construct the JSON keyword structure for custom backend
-      dynamic keywordValue;
-      int? nsfwParam = 0; // 默认为空
-
+      var keywordValue = keyword;
+      var nsfw = 0;
+      final excludes = <(String, String, Object?)>[];
+      final circles = <(String, Object)>[];
+      Object? decoded;
       try {
-        // 尝试解析 keyword 是否已经是 JSON 格式 (例如聚合搜索的结构)
-        // 如果是合法的 JSON 列表，则直接使用，不再封装
-        final decoded = jsonDecode(keyword);
-        if (decoded is List) {
-          keywordValue = keyword;
-        } else {
-          throw const FormatException('Not a list');
-        }
-      } catch (_) {
-        // 解析自定义格式，如 "$tag:value$ $circle:value$ keyword"
-        final List<Map<String, dynamic>> conditions = [];
-        final regex = RegExp(r'\$(-?)([a-zA-Z]+):([^$]+)\$');
-        String remainingText = keyword;
+        decoded = jsonDecode(keyword);
+      } on FormatException {
+        // The query uses the app's text and filter syntax.
+      }
 
-        final matches = regex.allMatches(keyword);
-        for (final match in matches) {
-          final isExclude = match.group(1) == '-';
-          final type = match.group(2);
-          final value = match.group(3);
-
-          // 目前仅处理包含逻辑，排除逻辑因后端格式未知暂跳过
-          if (!isExclude && value != null) {
-            if (type == 'tag') {
-              // t=3: Tag, d=0 (placeholder for ID), name=TagName
-              conditions.add({'t': 3, 'd': 0, 'name': value});
-            } else if (type == 'va' || type == 'circle') {
-              // t=2: VA/Circle, d="0" (placeholder for UUID), name=Name
-              conditions.add({'t': 2, 'd': "0", 'name': value});
-            } else if (type == 'age') {
-              if (value == 'general') {
-                nsfwParam = 1;
-              } else if (value == 'adult') {
-                nsfwParam = 2;
-              }
-              // r15 不支持，忽略
+      if (decoded is! List) {
+        final conditions = <Map<String, dynamic>>[];
+        final pattern = RegExp(r'\$(-?)(tag|va|circle|age):([^$]+)\$');
+        final entityTypes = {'tag': 3, 'va': 2, 'circle': 4};
+        final lookups = <String, Future<List<dynamic>>>{};
+        for (final match in pattern.allMatches(keyword)) {
+          final type = match.group(2)!;
+          final name = match.group(3)!.trim();
+          if (name.isEmpty) continue;
+          if (match.group(1) == '-') {
+            if (entityTypes.containsKey(type)) {
+              final id = await _customSearchEntityId(type, name, lookups);
+              excludes.add((type, name.toLowerCase(), id));
             }
+            continue;
           }
 
-          remainingText = remainingText.replaceFirst(match.group(0)!, '');
+          if (type == 'age') {
+            if (name == 'general') nsfw = 1;
+            if (name == 'adult') nsfw = 2;
+            continue;
+          }
+
+          final id = await _customSearchEntityId(type, name, lookups);
+          conditions.add({
+            't': id == null ? 1 : entityTypes[type],
+            'd': id ?? name,
+            'name': name
+          });
+          if (type == 'circle' && id != null) {
+            circles.add((name.toLowerCase(), id));
+          }
         }
 
-        final plainText = remainingText.trim();
+        final plainText = keyword.replaceAll(pattern, ' ').trim();
         if (plainText.isNotEmpty) {
-          // Check if it is an RJ number
-          if (RegExp(r'^[Rr][Jj]\d+$', caseSensitive: false)
-              .hasMatch(plainText)) {
-            conditions
-                .add({'t': 5, 'd': plainText.toUpperCase(), 'name': plainText});
-          } else {
-            conditions.add({'t': 1, 'd': plainText, 'name': plainText});
-          }
+          final isWorkId =
+              RegExp(r'^RJ\d+$', caseSensitive: false).hasMatch(plainText);
+          conditions.add({
+            't': isWorkId ? 5 : 1,
+            'd': isWorkId ? plainText.toUpperCase() : plainText,
+            'name': plainText,
+          });
         }
-
-        // 如果解析后为空（例如只有排除条件或无匹配），且原关键词不为空，则作为普通文本搜索
-        if (conditions.isEmpty && keyword.isNotEmpty) {
-          conditions.add({'t': 1, 'd': keyword, 'name': keyword});
-        }
-
-        // 尝试解析 ID (Tag/VA/Circle)
-        // 因为后端搜索需要具体的 ID (d字段)，而不仅仅是名称
-        if (conditions.isNotEmpty) {
-          // 预加载所有 Tags 和 VAs (如果需要)
-          // 注意：这可能会有性能影响，但在搜索时通常可以接受
-          List<Tag>? allTags;
-          List<Va>? allVas;
-          List<dynamic>? allCircles;
-
-          for (var i = 0; i < conditions.length; i++) {
-            final condition = conditions[i];
-            final name = condition['name'] as String;
-
-            // Resolve Tag ID
-            if (condition['t'] == 3 && condition['d'] == 0) {
-              try {
-                // Lazy load tags
-                if (allTags == null) {
-                  final tagsData = await getAllTags();
-                  allTags = tagsData.map((json) => Tag.fromJson(json)).toList();
-                }
-
-                // Find exact match (case-insensitive)
-                final tag = allTags.firstWhere(
-                  (t) => t.name.toLowerCase() == name.toLowerCase(),
-                  orElse: () => throw Exception('Tag not found'),
-                );
-                condition['d'] = tag.id;
-              } catch (e) {
-                _logOutput('[API] Failed to resolve tag ID for "$name": $e');
-                // Fallback to text search if tag not found
-                condition['t'] = 1;
-                condition['d'] = name;
-              }
-            }
-            // Resolve VA/Circle ID
-            else if (condition['t'] == 2 && condition['d'] == "0") {
-              // Try VA first
-              bool resolved = false;
-              try {
-                if (allVas == null) {
-                  final vasData = await getAllVas();
-                  allVas = vasData.map((json) => Va.fromJson(json)).toList();
-                }
-
-                final va = allVas.firstWhere(
-                  (v) => v.name.toLowerCase() == name.toLowerCase(),
-                  orElse: () => throw Exception('VA not found'),
-                );
-                condition['d'] = va.id;
-                resolved = true;
-              } catch (_) {
-                // Not a VA, try Circle
-              }
-
-              if (!resolved) {
-                try {
-                  allCircles ??= await getAllCircles();
-                } catch (_) {
-                  // Not found
-                }
-
-                if (!resolved) {
-                  condition['t'] = 1;
-                  condition['d'] = name;
-                }
-              }
-            }
-          }
-        }
-
         keywordValue = jsonEncode(conditions);
       }
 
-      return _fetchCombinedPages(
-        page: page,
-        pageSize: pageSize,
-        fetcher: (p) async {
-          final queryParams = <String, dynamic>{
-            'keyword': keywordValue,
-            'page': p,
-            'pageSize': 12, // Force 12 for custom server
-            'order': effectiveOrder,
-            'sort': sort ?? _sort,
-            'isAdvance': 1, // Enable advanced search mode
-            if (nsfwParam != null) 'nsfw': nsfwParam,
-            'lyric': (subtitle ?? _subtitle) == 1 ? 'local' : '',
-            'seed': seed ?? 0, // Default seed
-          };
+      Future<Map<String, dynamic>> fetcher(int p) async {
+        final queryParams = <String, dynamic>{
+          'keyword': keywordValue,
+          'page': p,
+          'pageSize': 12, // Force 12 for custom server
+          'order': effectiveOrder,
+          'sort': sort ?? _sort,
+          'isAdvance': 1, // Enable advanced search mode
+          'nsfw': nsfw,
+          'lyric': (subtitle ?? _subtitle) == 1 ? 'local' : '',
+          'seed': seed ?? 0, // Default seed
+        };
 
-          final response = await _dio.get(
-            '/api/search',
-            queryParameters: queryParams,
-          );
-          return response.data;
-        },
+        final response = await _dio.get(
+          '/api/search',
+          queryParameters: queryParams,
+        );
+        final data = response.data;
+        return data is List ? {'works': data} : data as Map<String, dynamic>;
+      }
+
+      if (excludes.isEmpty && circles.isEmpty) {
+        return await _fetchCombinedPages(
+            page: page, pageSize: pageSize, fetcher: fetcher);
+      }
+
+      return await _fetchFilteredSearchPage(
+        page,
+        pageSize,
+        fetcher,
+        (work) =>
+            !excludes.any((filter) => _matchesSearchEntity(
+                work, filter.$1, filter.$2, id: filter.$3)) &&
+            circles.every((circle) =>
+                _matchesSearchEntity(work, 'circle', circle.$1, id: circle.$2)),
       );
     } catch (e) {
       throw KikoeruApiException('Failed to search works', e);
     }
+  }
+
+  Future<Object?> _customSearchEntityId(
+    String type,
+    String name,
+    Map<String, Future<List<dynamic>>> lookups,
+  ) async {
+    try {
+      final entries = await lookups.putIfAbsent(
+          type,
+          () => switch (type) {
+                'tag' => getAllTags(),
+                'va' => getAllVas(),
+                _ => getAllCircles(),
+              });
+      for (final entry in entries.whereType<Map>()) {
+        if (entry['name']?.toString().trim().toLowerCase() ==
+            name.toLowerCase()) {
+          return entry['id'];
+        }
+      }
+    } catch (e) {
+      _logOutput('[API] Failed to resolve $type ID for "$name": $e');
+    }
+    return null;
+  }
+
+  static bool _matchesSearchEntity(
+    dynamic work,
+    String type,
+    String name, {
+    Object? id,
+  }) {
+    if (work is! Map) return false;
+
+    bool matches(dynamic entry) {
+      final label = entry is Map ? entry['name'] : entry;
+      final entityId = entry is Map ? entry['id'] : entry;
+      return label?.toString().trim().toLowerCase() == name ||
+          entityId?.toString().toLowerCase() == name ||
+          (id != null && entityId?.toString() == id.toString());
+    }
+
+    if (type == 'circle') {
+      return matches(work['circle']) ||
+          matches(work['circle_id'] ?? work['circleId']) ||
+          matches(work['name']);
+    }
+    final entries = work[type == 'tag' ? 'tags' : 'vas'];
+    return entries is List && entries.any(matches);
+  }
+
+  Future<Map<String, dynamic>> _fetchFilteredSearchPage(
+    int page,
+    int pageSize,
+    Future<Map<String, dynamic>> Function(int) fetcher,
+    bool Function(dynamic) include,
+  ) async {
+    final start = (page - 1) * pageSize;
+    final end = start + pageSize;
+    final visible = <dynamic>[];
+    var matched = 0;
+    var scanned = 0;
+    var total = 0;
+    var exhausted = false;
+
+    // Count matching rows before slicing so exclusions cannot create gaps
+    // between pages or hide matches on later server pages.
+    for (var serverPage = 1; matched <= end && !exhausted; serverPage++) {
+      final data = await fetcher(serverPage);
+      final works = data['works'] as List? ?? const [];
+      final pagination = data['pagination'];
+      final serverPageSize =
+          pagination is Map ? (pagination['pageSize'] as int? ?? 12) : 12;
+      final serverTotal =
+          pagination is Map ? pagination['totalCount'] as int? : null;
+
+      scanned += works.length;
+      for (final work in works.where(include)) {
+        if (matched >= start && matched < end) visible.add(work);
+        matched++;
+      }
+      exhausted = works.isEmpty ||
+          (serverTotal == null
+              ? works.length < serverPageSize
+              : scanned >= serverTotal);
+      total =
+          matched + (exhausted ? 0 : (serverTotal ?? scanned + 1) - scanned);
+    }
+
+    return {
+      'works': visible,
+      'pagination': {
+        'currentPage': page,
+        'pageSize': pageSize,
+        'totalCount': total,
+      },
+    };
   }
 
   // Tags API
@@ -1231,10 +1362,12 @@ class KikoeruApiService {
   // Tracks API
   Future<List<dynamic>> getWorkTracks(int workId,
       {bool forceRefresh = false}) async {
+    final host = _host;
     try {
       // 1. 尝试从缓存获取
       if (!forceRefresh) {
-        final cachedJson = await CacheService.getCachedWorkTracks(workId);
+        final cachedJson =
+            await CacheService.getCachedWorkTracks(workId, host: host);
         if (cachedJson != null) {
           _logOutput('[API] 从缓存加载作品文件列表: $workId');
           return jsonDecode(cachedJson) as List<dynamic>;
@@ -1245,11 +1378,13 @@ class KikoeruApiService {
       if (forceRefresh) {
         _logOutput('[API] 强制刷新作品文件列表: $workId');
       }
+      if (host != _host) throw StateError('Server changed during cache lookup');
       final response = await _dio.get('/api/tracks/$workId');
       final tracks = response.data as List<dynamic>;
 
       // 3. 保存到缓存
-      await CacheService.cacheWorkTracks(workId, jsonEncode(tracks));
+      await CacheService.cacheWorkTracks(workId, jsonEncode(tracks),
+          host: host);
       _logOutput('[API] 已缓存作品文件列表: $workId');
 
       return tracks;
@@ -1398,7 +1533,10 @@ class KikoeruApiService {
         data: data,
       );
 
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
       return response.data;
     } catch (e) {
       throw KikoeruApiException('Failed to update review progress', e);
@@ -1442,7 +1580,10 @@ class KikoeruApiService {
       );
 
       // 更新成功后清除该作品的详情缓存，确保下次获取最新状态
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
 
       return response.data;
     } catch (e) {
@@ -1461,11 +1602,14 @@ class KikoeruApiService {
 
   Future<void> _deleteReviewOfficial(int workId) async {
     try {
-      await _dio.delete(
+      final response = await _dio.delete(
         '/api/review',
         queryParameters: {'work_id': workId},
       );
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
     } catch (e) {
       throw KikoeruApiException('Failed to delete review', e);
     }
@@ -1473,13 +1617,16 @@ class KikoeruApiService {
 
   Future<void> _deleteReviewCustom(int workId) async {
     try {
-      await _dio.delete(
+      final response = await _dio.delete(
         '/api/review',
         queryParameters: {'work_id': workId},
       );
 
       // 删除成功后清除该作品的详情缓存，确保下次获取最新状态
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
     } catch (e) {
       throw KikoeruApiException('Failed to delete review', e);
     }
@@ -1503,7 +1650,10 @@ class KikoeruApiService {
       );
 
       // 投票成功后清除该作品的详情缓存，确保下次获取最新状态
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
 
       return response.data;
     } catch (e) {
@@ -1527,7 +1677,10 @@ class KikoeruApiService {
       );
 
       // 添加成功后清除该作品的详情缓存，确保下次获取最新状态
-      await CacheService.invalidateWorkDetailCache(workId);
+      await CacheService.invalidateWorkDetailCache(
+        workId,
+        host: response.requestOptions.baseUrl,
+      );
 
       return response.data;
     } on DioException catch (e) {
@@ -1838,15 +1991,21 @@ class KikoeruApiService {
 
   // Download API
   String getDownloadUrl(String hash, String fileName) {
-    return '$_host/api/media/download/$hash/$fileName';
+    return ServerUtils.resolveServerAssetUrl(
+      _host,
+      '/api/media/download/$hash/${Uri.encodeComponent(fileName)}',
+    );
   }
 
   String getStreamUrl(String hash, String fileName) {
-    return '$_host/api/media/stream/$hash/$fileName';
+    return ServerUtils.resolveServerAssetUrl(
+      _host,
+      '/api/media/stream/$hash/${Uri.encodeComponent(fileName)}',
+    );
   }
 
   String getCoverUrl(int workId) {
-    return '$_host/api/cover/$workId';
+    return ServerUtils.resolveServerAssetUrl(_host, '/api/cover/$workId');
   }
 
   // Cleanup

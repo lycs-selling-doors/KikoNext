@@ -3,7 +3,7 @@ description: KikoNext - Flat ASMR client & offline local AI subtitle player buil
 
 publish_to: 'none'
 
-version: 0.1.0+1
+version: 0.1.1+2
 
 environment:
   sdk: '>=3.12.1 <4.0.0'

@@ -3,6 +3,10 @@ package com.kikonext.asr;
 import android.content.Context;
 import android.net.Uri;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -10,13 +14,16 @@ import okhttp3.OkHttpClient;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,6 +41,54 @@ final class AsrModelManager {
     static final ModelFile MMPROJ = new ModelFile("Qwen3-ASR-0.6B-JA-Anime-Galgame.mmproj-Q8_0.gguf", 214393344,
             "5bd069c09f60f089377dd7efcdf940ad50509ae4c527b062aac7ce83b4d19d74");
     static final long TOTAL = MAIN.size() + MMPROJ.size();
+    static final String QWEN_17B_ID = "qwen3-asr-1.7b-q4_k_m";
+
+    record ModelEntry(String id, String displayName, String format, boolean builtin,
+                      String mainFileName, long mainSize, String mainSha256, String mmprojFileName,
+                      long mmprojSize, String mmprojSha256, String tokensFileName, String cmvnFileName,
+                      String customPrompt, String downloadBaseUrl, String repoPath,
+                      Map<String, Object> tensorMetadata) {
+        ModelFile main() { return new ModelFile(mainFileName, mainSize, mainSha256); }
+        ModelFile mmproj() { return mmprojFileName == null ? null : new ModelFile(mmprojFileName, mmprojSize, mmprojSha256); }
+
+        Map<String, Object> toMap() {
+            var map = new LinkedHashMap<String, Object>();
+            map.put("id", id);
+            map.put("displayName", displayName);
+            map.put("format", format);
+            map.put("builtin", builtin);
+            map.put("mainFileName", mainFileName);
+            map.put("mainSize", mainSize);
+            map.put("mainSha256", mainSha256);
+            map.put("mmprojFileName", mmprojFileName);
+            map.put("mmprojSize", mmprojSize);
+            map.put("mmprojSha256", mmprojSha256);
+            map.put("tokensFileName", tokensFileName);
+            map.put("cmvnFileName", cmvnFileName);
+            map.put("customPrompt", customPrompt);
+            map.put("downloadBaseUrl", downloadBaseUrl);
+            map.put("repoPath", repoPath);
+            map.put("tensorMetadata", tensorMetadata);
+            return map;
+        }
+
+        ModelEntry withMetadata(Map<String, Object> metadata) {
+            return new ModelEntry(id, displayName, format, builtin, mainFileName, mainSize, mainSha256,
+                    mmprojFileName, mmprojSize, mmprojSha256, tokensFileName, cmvnFileName, customPrompt,
+                    downloadBaseUrl, repoPath, metadata);
+        }
+    }
+
+    static List<ModelEntry> builtinModels() {
+        return List.of(new ModelEntry(MODEL_ID, DISPLAY_NAME, "gguf", true, MAIN.name(), MAIN.size(), MAIN.sha256(),
+                        MMPROJ.name(), MMPROJ.size(), MMPROJ.sha256(), null, null, null, null, REPO_PATH, Map.of()),
+                new ModelEntry(QWEN_17B_ID, "Qwen3-ASR-1.7B (Q4_K_M / 自定义导入)", "gguf", true,
+                        "Qwen3-ASR-1.7B-Q4_K_M.gguf", -1, null, "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", -1, null,
+                        null, null, null, null, "/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/", Map.of()));
+    }
+
+    record ModelFiles(ModelEntry entry, File main, File mmproj, File tokens, File cmvn, long revision) {}
+
 
     static final class ImportError extends IOException {
         final String code;
@@ -42,6 +97,12 @@ final class AsrModelManager {
 
     private final Context context;
     private final File directory;
+    private final File registryFile, customVad;
+    private final Map<String, ModelEntry> entries = new LinkedHashMap<>();
+    private final Map<String, Long> revisions = new LinkedHashMap<>();
+    private long revision;
+    private String downloadingModelId;
+    private long currentTotal;
     private final OkHttpClient http;
     private final AsrSettingsStore settings;
     private final Consumer<Map<String, Object>> emit;
@@ -49,15 +110,19 @@ final class AsrModelManager {
     private final AtomicReference<Call> active = new AtomicReference<>();
     private volatile boolean cancelled;
     private boolean downloading, importing, deleting;
-    private String currentFile, error;
+    private String currentFile, error, errorModelId;
     private long lastUpdate;
 
     AsrModelManager(Context context, OkHttpClient http, AsrSettingsStore settings, Consumer<Map<String, Object>> emit) {
         this.context = context;
         directory = new File(context.getFilesDir(), "asr-models");
+        registryFile = new File(directory, "asr_models_registry.json");
+        customVad = new File(directory, "custom_vad.onnx");
         this.http = http;
         this.settings = settings;
         this.emit = emit;
+        builtinModels().forEach(entry -> entries.put(entry.id(), entry));
+        restoreRegistry();
     }
 
     static ModelFile kind(String kind) {
@@ -78,74 +143,169 @@ final class AsrModelManager {
     }
 
     static String resolveUrl(String mode, String customBase, ModelFile file) {
+        return resolveUrl(mode, customBase, builtinModels().get(0), file);
+    }
+
+    private static String resolveUrl(String mode, String customBase, ModelEntry model, ModelFile file) {
         String base = switch (mode) {
-            case "huggingface" -> "https://huggingface.co" + REPO_PATH;
-            case "hf_mirror" -> "https://hf-mirror.com" + REPO_PATH;
+            case "huggingface" -> model.repoPath() == null ? model.downloadBaseUrl() : "https://huggingface.co" + model.repoPath();
+            case "hf_mirror" -> model.repoPath() == null ? model.downloadBaseUrl() : "https://hf-mirror.com" + model.repoPath();
             case "custom" -> normalizeBase(customBase);
             default -> throw new IllegalArgumentException("Invalid mirrorMode");
         };
-        if (base == null) throw new IllegalArgumentException("customBaseUrl is required for the custom mirror");
+        if (base == null) throw new IllegalArgumentException("Set customBaseUrl and select the custom mirror for this model");
         return base + file.name();
     }
 
-    File path(ModelFile file) { return new File(directory, file.name()); }
+    private File folder(ModelEntry model) {
+        return MODEL_ID.equals(model.id()) ? directory : new File(directory, model.id());
+    }
 
-    private File part(ModelFile file) { return new File(directory, file.name() + ".part"); }
+    private File path(ModelEntry model, String name) {
+        return name == null ? null : new File(folder(model), name);
+    }
 
-    private boolean installed(ModelFile file) { return path(file).isFile() && path(file).length() == file.size(); }
+    private File part(ModelEntry model, ModelFile file) { return path(model, file.name() + ".part"); }
 
-    synchronized boolean installed() { return !deleting && installed(MAIN) && installed(MMPROJ); }
+    synchronized ModelEntry activeModel(String id) {
+        return entries.getOrDefault(id, entries.get(MODEL_ID));
+    }
+
+    private ModelEntry requireModel(String id) {
+        var entry = entries.get(id);
+        if (entry == null) throw new IllegalArgumentException("Unknown model ID");
+        return entry;
+    }
+
+    synchronized ModelFiles files(String id) throws IOException {
+        var model = activeModel(id);
+        if (deleting || !installed(model)) throw new IOException("Install the selected ASR model files first");
+        File cmvn = path(model, model.cmvnFileName());
+        return new ModelFiles(model, path(model, model.mainFileName()), path(model, model.mmprojFileName()),
+                path(model, model.tokensFileName()), cmvn != null && cmvn.isFile() ? cmvn : null,
+                revisions.getOrDefault(model.id(), 0L));
+    }
+
+    private boolean installed(ModelEntry model, ModelFile file) {
+        File target = path(model, file.name());
+        if (!target.isFile()) return false;
+        if (file.size() >= 0) return target.length() == file.size();
+        if (!"gguf".equals(model.format())) return target.length() > 0;
+        try { return hasGgufHeader(target); }
+        catch (IOException ignored) { return false; }
+    }
+
+    private boolean installed(ModelEntry model) {
+        if (!installed(model, model.main())) return false;
+        if ("gguf".equals(model.format())) return installed(model, model.mmproj());
+        return installed(model, new ModelFile(model.tokensFileName(), -1, null));
+    }
+
+    synchronized boolean installed() { return !deleting && installed(activeModel(settings.get().activeModelId())); }
 
     synchronized Map<String, Object> status() {
         var prefs = settings.get();
-        long bytes = downloadedBytes(MAIN) + downloadedBytes(MMPROJ);
+        var model = activeModel(prefs.activeModelId());
+        var main = model.main();
+        var mmproj = model.mmproj();
+        long bytes = downloadedBytes(model, main) + downloadedBytes(model, mmproj);
+        boolean busy = downloading && !cancelled && model.id().equals(downloadingModelId);
+        boolean ready = !deleting && installed(model);
+        long total = main.size() >= 0 ? main.size() + (mmproj == null ? 0 : mmproj.size()) : ready ? bytes : -1;
+        if (total < 0 && busy && currentTotal > 0) {
+            total = currentTotal;
+            if (mmproj != null) {
+                var other = mmproj.name().equals(currentFile) ? main : mmproj;
+                if (installed(model, other)) total += downloadedBytes(model, other);
+            }
+        }
         Map<String, Object> status = new LinkedHashMap<>();
-        status.put("modelId", MODEL_ID);
-        status.put("displayName", DISPLAY_NAME);
-        status.put("installed", installed());
-        status.put("downloading", downloading && !cancelled);
-        status.put("downloadProgress", (double) bytes / TOTAL);
+        status.put("modelId", model.id());
+        status.put("activeModelId", model.id());
+        status.put("displayName", model.displayName());
+        status.put("format", model.format());
+        status.put("installed", ready);
+        status.put("downloading", busy);
+        status.put("downloadProgress", ready ? 1.0 : total > 0 ? Math.min(1.0, (double) bytes / total) : 0.0);
         status.put("downloadedBytes", bytes);
-        status.put("totalBytes", TOTAL);
-        status.put("currentFile", cancelled ? null : currentFile);
-        status.put("error", error);
-        status.put("mainFile", fileStatus(MAIN));
-        status.put("mmprojFile", fileStatus(MMPROJ));
+        status.put("totalBytes", total);
+        status.put("currentFile", busy ? currentFile : null);
+        status.put("error", errorModelId == null || errorModelId.equals(model.id()) ? error : null);
+        status.put("mainFile", fileStatus(model, main));
+        status.put("mmprojFile", fileStatus(model, mmproj));
+        status.put("tokensFile", auxiliaryStatus(model, model.tokensFileName()));
+        status.put("cmvnFile", auxiliaryStatus(model, model.cmvnFileName()));
         status.put("mirrorMode", prefs.mirrorMode());
         status.put("customBaseUrl", prefs.customBaseUrl());
+        status.put("models", entries.values().stream().map(this::entryStatus).collect(Collectors.toList()));
+        status.put("vadCustomInstalled", prefs.customVadPath() != null && new File(prefs.customVadPath()).isFile());
         return status;
     }
 
-    private long downloadedBytes(ModelFile file) {
-        return installed(file) ? file.size() : Math.min(part(file).length(), file.size());
+    private Map<String, Object> entryStatus(ModelEntry model) {
+        var map = model.toMap();
+        map.put("installed", installed(model));
+        map.put("mainFile", fileStatus(model, model.main()));
+        map.put("mmprojFile", fileStatus(model, model.mmproj()));
+        map.put("tokensFile", auxiliaryStatus(model, model.tokensFileName()));
+        map.put("cmvnFile", auxiliaryStatus(model, model.cmvnFileName()));
+        return map;
     }
 
-    private Map<String, Object> fileStatus(ModelFile file) {
-        return Map.of("name", file.name(), "size", file.size(), "sha256", file.sha256(), "installed", installed(file));
+    private long downloadedBytes(ModelEntry model, ModelFile file) {
+        if (file == null) return 0;
+        if (installed(model, file)) return path(model, file.name()).length();
+        long bytes = part(model, file).length();
+        return file.size() < 0 ? bytes : Math.min(bytes, file.size());
+    }
+
+    private Map<String, Object> auxiliaryStatus(ModelEntry model, String name) {
+        return name == null ? null : fileStatus(model, new ModelFile(name, -1, null));
+    }
+
+    private Map<String, Object> fileStatus(ModelEntry model, ModelFile file) {
+        if (file == null) return null;
+        var status = new LinkedHashMap<String, Object>();
+        status.put("name", file.name());
+        status.put("size", file.size());
+        status.put("sha256", file.sha256());
+        status.put("installed", installed(model, file));
+        return status;
     }
 
     synchronized Map<String, Object> start(Map<?, ?> arguments) {
         if (downloading && !cancelled) return status();
         if (downloading || importing || deleting) throw new IllegalStateException("A model operation is finishing");
         var prefs = settings.get();
+        var model = requireModel(arguments.get("modelId") instanceof String id ? id : activeModel(prefs.activeModelId()).id());
+        if (!"gguf".equals(model.format())) throw new IllegalArgumentException("Import ONNX files through the document picker");
         Object mode = arguments.containsKey("mirrorMode") ? arguments.get("mirrorMode") : prefs.mirrorMode();
         Object base = arguments.containsKey("customBaseUrl") ? arguments.get("customBaseUrl") : prefs.customBaseUrl();
         if (!(mode instanceof String mirror) || (base != null && !(base instanceof String))) {
             throw new IllegalArgumentException("Invalid model mirror options");
         }
-        String mainUrl = resolveUrl(mirror, (String) base, MAIN);
-        String projectorUrl = resolveUrl(mirror, (String) base, MMPROJ);
-        settings.update(arguments);
+        String mainUrl = resolveUrl(mirror, (String) base, model, model.main());
+        String projectorUrl = resolveUrl(mirror, (String) base, model, model.mmproj());
+        var updates = new LinkedHashMap<String, Object>();
+        updates.put("mirrorMode", mirror);
+        updates.put("customBaseUrl", base);
+        updates.put("activeModelId", model.id());
+        settings.update(updates);
         error = null;
-        if (installed()) {
+        if (installed(model)) {
             publish();
             return status();
         }
-        currentFile = installed(MAIN) ? MMPROJ.name() : MAIN.name();
+        boolean upstreamQ4 = QWEN_17B_ID.equals(model.id()) && !"custom".equals(mirror);
+        currentFile = upstreamQ4
+                ? (installed(model, model.mmproj()) ? model.mainFileName() : model.mmprojFileName())
+                : (installed(model, model.main()) ? model.mmprojFileName() : model.mainFileName());
+        currentTotal = -1;
         cancelled = false;
         downloading = true;
+        downloadingModelId = model.id();
         publish();
-        worker.execute(() -> download(mainUrl, projectorUrl));
+        worker.execute(() -> download(model, mainUrl, projectorUrl, upstreamQ4));
         return status();
     }
 
@@ -157,19 +317,31 @@ final class AsrModelManager {
         publish();
     }
 
-    private void download(String mainUrl, String projectorUrl) {
+    private void download(ModelEntry model, String mainUrl, String projectorUrl, boolean upstreamQ4) {
         try {
-            Files.createDirectories(directory.toPath());
-            downloadFile(MAIN, mainUrl);
-            downloadFile(MMPROJ, projectorUrl);
+            Files.createDirectories(folder(model).toPath());
+            if (upstreamQ4) downloadFile(model, model.mmproj(), projectorUrl);
+            try {
+                downloadFile(model, model.main(), mainUrl);
+            } catch (IOException failure) {
+                if (upstreamQ4 && "Download returned HTTP 404".equals(failure.getMessage())) {
+                    throw new ImportError("INVALID_FILE", "Import the Q4_K_M model or download it from a custom mirror");
+                }
+                throw failure;
+            }
+            if (!upstreamQ4) downloadFile(model, model.mmproj(), projectorUrl);
         } catch (IOException | RuntimeException failure) {
             synchronized (this) {
-                if (!cancelled) error = failure instanceof ImportError ? failure.getMessage() : "Model download failed";
+                if (!cancelled) {
+                    errorModelId = model.id();
+                    error = failure instanceof ImportError ? failure.getMessage() : "Model download failed";
+                }
             }
         } finally {
             synchronized (this) {
                 downloading = false;
                 cancelled = false;
+                downloadingModelId = null;
                 currentFile = null;
                 notifyAll();
                 publish();
@@ -177,19 +349,21 @@ final class AsrModelManager {
         }
     }
 
-    private void downloadFile(ModelFile file, String url) throws IOException {
+    private void downloadFile(ModelEntry model, ModelFile file, String url) throws IOException {
         checkCancelled();
-        if (installed(file)) return;
+        if (installed(model, file)) return;
         synchronized (this) {
             currentFile = file.name();
+            currentTotal = -1;
             lastUpdate = 0;
             publish();
         }
-        File part = part(file);
-        if (part.length() > file.size()) Files.delete(part.toPath());
+        File part = part(model, file);
+        // Unpinned files can come from a different origin on the next attempt.
+        if (file.size() < 0 || part.length() > file.size()) Files.deleteIfExists(part.toPath());
         if (part.length() != file.size()) {
             ResumableDownload.get(http, url, Map.of(), part, file.size(), active, this::checkCancelled,
-                    (bytes, total) -> publishProgress());
+                    (bytes, total) -> publishProgress(total));
         }
         try {
             verify(file, part, this::checkCancelled);
@@ -199,12 +373,14 @@ final class AsrModelManager {
         }
         synchronized (this) {
             checkCancelled();
-            SubtitleWriter.replace(part.toPath(), path(file).toPath());
+            SubtitleWriter.replace(part.toPath(), path(model, file.name()).toPath());
+            revisions.put(model.id(), ++revision);
             publish();
         }
     }
 
-    private synchronized void publishProgress() {
+    private synchronized void publishProgress(long total) {
+        currentTotal = total;
         long now = System.nanoTime();
         if (!cancelled && now - lastUpdate >= 250_000_000L) {
             lastUpdate = now;
@@ -212,55 +388,185 @@ final class AsrModelManager {
         }
     }
 
-    Map<String, Object> importFile(ModelFile file, Uri uri) throws IOException {
-        synchronized (this) {
-            if (downloading || importing || deleting) throw new ImportError("INVALID_FILE", "A model operation is active");
-            importing = true;
+    synchronized Map<String, Object> selectModel(String modelId) {
+        requireModel(modelId);
+        settings.update(Map.of("activeModelId", modelId));
+        error = null;
+        publish();
+        return status();
+    }
+
+    synchronized AsrSettingsStore.Settings updateSettings(Map<?, ?> args) {
+        if (args.containsKey("activeModelId")) {
+            if (!(args.get("activeModelId") instanceof String id)) throw new IllegalArgumentException("Invalid activeModelId");
+            requireModel(id);
         }
-        // A separate staging file retains any resumable download until the import succeeds.
-        File staging = new File(directory, file.name() + ".import.part");
+        return settings.update(args);
+    }
+
+    synchronized ModelEntry createCustomModel(String displayName, String format, String customPrompt) throws IOException {
+        long timestamp = System.currentTimeMillis();
+        while (entries.containsKey("custom_" + timestamp) || new File(directory, "custom_" + timestamp).exists()) timestamp++;
+        var entry = customEntry("custom_" + timestamp, displayName, format, customPrompt);
+        storeEntry(entry);
+        publish();
+        return entry;
+    }
+
+    static ModelEntry customEntry(String id, String displayName, String format, String customPrompt) {
+        if (displayName == null || displayName.isBlank()) throw new IllegalArgumentException("Missing displayName");
+        if (!"gguf".equals(format) && !"onnx".equals(format)) throw new IllegalArgumentException("Invalid model format");
+        boolean gguf = "gguf".equals(format);
+        return new ModelEntry(id, displayName.strip(), format, false, gguf ? "model.gguf" : "model.onnx", -1,
+                null, gguf ? "mmproj.gguf" : null, -1, null, gguf ? null : "tokens.txt", gguf ? null : "cmvn.json",
+                customPrompt == null || customPrompt.isBlank() ? null : customPrompt.strip(), null, null, Map.of());
+    }
+
+    synchronized String importTarget(String modelId, String kind) {
+        var model = modelId == null ? activeModel(settings.get().activeModelId()) : requireModel(modelId);
+        importSpec(model, kind);
+        return model.id();
+    }
+
+    private static ModelFile importSpec(ModelEntry model, String kind) {
+        if (kind == null) throw new IllegalArgumentException("Missing model file kind");
+        if ("gguf".equals(model.format())) {
+            if ("main".equals(kind)) return model.main();
+            if ("mmproj".equals(kind)) return model.mmproj();
+        } else {
+            if ("onnx".equals(kind)) return model.main();
+            if ("tokens".equals(kind)) return new ModelFile(model.tokensFileName(), -1, null);
+            if ("cmvn".equals(kind)) return new ModelFile(model.cmvnFileName(), -1, null);
+        }
+        throw new IllegalArgumentException("Unsupported file kind for " + model.format());
+    }
+
+    Map<String, Object> importModelFile(String modelId, String kind, Uri uri) throws IOException {
+        ModelEntry model;
+        ModelFile file;
+        synchronized (this) {
+            model = requireModel(importTarget(modelId, kind));
+            file = importSpec(model, kind);
+            beginImport();
+        }
+        File stage = path(model, file.name() + ".import.part");
         try {
-            Files.createDirectories(directory.toPath());
-            long bytes = 0;
-            try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new ImportError("INVALID_FILE", "The document cannot be opened");
-                try (var out = Files.newOutputStream(staging.toPath(), StandardOpenOption.CREATE,
-                        StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    for (int n; (n = in.read(buffer)) != -1;) {
-                        bytes += n;
-                        if (bytes > file.size()) throw mismatch(file);
-                        out.write(buffer, 0, n);
-                    }
+            copyImport(uri, stage, file);
+            Map<String, Object> metadata = null;
+            try {
+                switch (kind) {
+                    case "main", "mmproj" -> verify(file, stage, () -> {});
+                    case "onnx" -> metadata = OnnxAsrEngine.inspectModel(stage);
+                    case "tokens" -> OnnxAsrEngine.readTokens(stage);
+                    case "cmvn" -> OnnxAsrEngine.readCmvn(stage);
+                    default -> throw new IllegalArgumentException("Unsupported model file kind");
                 }
+            } catch (ai.onnxruntime.OrtException invalid) {
+                throw new ImportError("INVALID_FILE", "ONNX Runtime could not open the selected model");
             }
-            verify(file, staging, () -> {});
-            SubtitleWriter.replace(staging.toPath(), path(file).toPath());
             synchronized (this) {
-                Files.deleteIfExists(part(file).toPath());
+                var replacement = metadata == null ? model : model.withMetadata(metadata);
+                if (metadata != null) storeEntry(replacement);
+                try {
+                    SubtitleWriter.replace(stage.toPath(), path(model, file.name()).toPath());
+                } catch (IOException failure) {
+                    if (metadata != null) {
+                        try { storeEntry(model); }
+                        catch (IOException rollback) { failure.addSuppressed(rollback); }
+                    }
+                    throw failure;
+                }
+                revisions.put(model.id(), ++revision);
+                Files.deleteIfExists(part(model, file).toPath());
                 error = null;
                 publish();
                 return status();
             }
         } finally {
-            try {
-                Files.deleteIfExists(staging.toPath());
-            } finally {
-                synchronized (this) { importing = false; }
+            finishImport(stage);
+        }
+    }
+
+    Map<String, Object> importCustomVadModel(Uri uri) throws IOException {
+        synchronized (this) { beginImport(); }
+        File stage = new File(directory, "custom_vad.onnx.import.part");
+        try {
+            copyImport(uri, stage, null);
+            try { V3CrnnVad.validateModelBytes(Files.readAllBytes(stage.toPath())); }
+            catch (ai.onnxruntime.OrtException | IllegalArgumentException invalid) {
+                throw new ImportError("INVALID_FILE", "The selected ONNX model does not match the V3 CRNN VAD");
+            }
+            synchronized (this) {
+                SubtitleWriter.replace(stage.toPath(), customVad.toPath());
+                settings.update(Map.of("customVadPath", customVad.getAbsolutePath()));
+                publish();
+                return status();
+            }
+        } finally {
+            finishImport(stage);
+        }
+    }
+
+    synchronized Map<String, Object> resetVadModel() throws IOException {
+        if (importing) throw new IllegalStateException("A model import is active");
+        Files.deleteIfExists(customVad.toPath());
+        settings.update(java.util.Collections.singletonMap("customVadPath", null));
+        publish();
+        return status();
+    }
+
+    private void beginImport() throws ImportError {
+        if (downloading || importing || deleting) throw new ImportError("INVALID_FILE", "A model operation is active");
+        importing = true;
+    }
+
+    private void finishImport(File stage) throws IOException {
+        try { Files.deleteIfExists(stage.toPath()); }
+        finally { synchronized (this) { importing = false; } }
+    }
+
+    private void copyImport(Uri uri, File stage, ModelFile file) throws IOException {
+        Files.createDirectories(stage.toPath().getParent());
+        long bytes = 0;
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new ImportError("INVALID_FILE", "The document cannot be opened");
+            try (var out = Files.newOutputStream(stage.toPath())) {
+                byte[] buffer = new byte[64 * 1024];
+                for (int n; (n = in.read(buffer)) != -1;) {
+                    bytes += n;
+                    if (file != null && file.size() >= 0 && bytes > file.size()) throw mismatch(file);
+                    out.write(buffer, 0, n);
+                }
             }
         }
     }
 
-    synchronized Map<String, Object> delete() throws IOException, InterruptedException {
+    synchronized Map<String, Object> deleteCustomModel(String modelId) throws IOException, InterruptedException {
+        if (requireModel(modelId).builtin()) throw new IllegalArgumentException("This model is built in");
+        return deleteModel(modelId);
+    }
+
+    synchronized Map<String, Object> deleteModel(String modelId) throws IOException, InterruptedException {
         if (importing || deleting) throw new IllegalStateException("A model operation is active");
+        var model = modelId == null ? activeModel(settings.get().activeModelId()) : requireModel(modelId);
+        if (downloading && !model.id().equals(downloadingModelId)) throw new IllegalStateException("A different model is downloading");
         deleting = true;
         try {
             cancel();
             while (downloading) wait();
-            for (var file : new ModelFile[] {MAIN, MMPROJ}) {
-                Files.deleteIfExists(path(file).toPath());
-                Files.deleteIfExists(part(file).toPath());
-                Files.deleteIfExists(directory.toPath().resolve(file.name() + ".import.part"));
+            for (String name : new String[]{model.mainFileName(), model.mmprojFileName(), model.tokensFileName(), model.cmvnFileName()}) {
+                if (name == null) continue;
+                for (String suffix : List.of("", ".part", ".import.part")) {
+                    Files.deleteIfExists(path(model, name + suffix).toPath());
+                }
+            }
+            revisions.put(model.id(), ++revision);
+            if (!model.builtin()) {
+                var updated = new LinkedHashMap<>(entries);
+                updated.remove(model.id());
+                persistRegistry(updated);
+                entries.remove(model.id());
+                if (model.id().equals(settings.get().activeModelId())) settings.update(Map.of("activeModelId", MODEL_ID));
             }
             error = null;
         } finally {
@@ -270,7 +576,87 @@ final class AsrModelManager {
         return status();
     }
 
+    private void storeEntry(ModelEntry entry) throws IOException {
+        var updated = new LinkedHashMap<>(entries);
+        updated.put(entry.id(), entry);
+        persistRegistry(updated);
+        entries.put(entry.id(), entry);
+    }
+
+    private void persistRegistry(Map<String, ModelEntry> models) throws IOException {
+        Files.createDirectories(directory.toPath());
+        var rows = new JSONArray();
+        for (var entry : models.values()) rows.put(new JSONObject(entry.toMap()));
+        var stage = Files.createTempFile(directory.toPath(), "registry-", ".tmp");
+        try {
+            Files.write(stage, rows.toString().getBytes(StandardCharsets.UTF_8));
+            SubtitleWriter.replace(stage, registryFile.toPath());
+        } finally {
+            Files.deleteIfExists(stage);
+        }
+    }
+
+    synchronized void initializeRegistry() {
+        if (registryFile.isFile()) return;
+        try { persistRegistry(entries); }
+        catch (IOException failure) { error = "The ASR model registry could not be created"; }
+    }
+
+    private void restoreRegistry() {
+        if (!registryFile.isFile()) return;
+        try {
+            var rows = new JSONArray(new String(Files.readAllBytes(registryFile.toPath()), StandardCharsets.UTF_8));
+            for (int i = 0; i < rows.length(); i++) {
+                var row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String id = row.optString("id");
+                if (!id.matches("custom_[0-9]+")) continue;
+                try {
+                    var entry = customEntry(id, row.optString("displayName"), row.optString("format"),
+                            row.isNull("customPrompt") ? null : row.optString("customPrompt"));
+                    var metadata = row.optJSONObject("tensorMetadata");
+                    entries.put(id, metadata == null ? entry : entry.withMetadata(jsonMap(metadata)));
+                } catch (IllegalArgumentException | JSONException invalidEntry) {
+                    // Continue loading the remaining entries.
+                }
+            }
+        } catch (IOException | JSONException invalid) {
+            error = "The ASR model registry could not be read";
+        }
+    }
+
+    private static Map<String, Object> jsonMap(JSONObject json) throws JSONException {
+        var map = new LinkedHashMap<String, Object>();
+        for (var keys = json.keys(); keys.hasNext();) {
+            String key = keys.next();
+            map.put(key, jsonValue(json.get(key)));
+        }
+        return map;
+    }
+
+    private static Object jsonValue(Object value) throws JSONException {
+        if (value instanceof JSONObject nested) return jsonMap(nested);
+        if (value instanceof JSONArray array) {
+            var list = new ArrayList<>();
+            for (int i = 0; i < array.length(); i++) list.add(jsonValue(array.get(i)));
+            return list;
+        }
+        return value == JSONObject.NULL ? null : value;
+    }
+
+    static boolean hasGgufHeader(File candidate) throws IOException {
+        if (candidate.length() <= 1024) return false;
+        try (var in = Files.newInputStream(candidate.toPath())) {
+            return java.util.Arrays.equals(in.readNBytes(4), new byte[]{'G', 'G', 'U', 'F'});
+        }
+    }
+
     private static void verify(ModelFile file, File candidate, Runnable checkpoint) throws IOException {
+        checkpoint.run();
+        if (file.sha256() == null) {
+            if (!hasGgufHeader(candidate)) throw new ImportError("INVALID_FILE", "Expected a GGUF file larger than 1024 bytes");
+            return;
+        }
         if (candidate.length() != file.size()) throw mismatch(file);
         try (var in = Files.newInputStream(candidate.toPath())) {
             if (!file.sha256().equals(sha256(in, checkpoint))) throw mismatch(file);

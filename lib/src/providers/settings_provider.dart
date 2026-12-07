@@ -323,6 +323,7 @@ class LLMSettings {
   final String model;
   final String prompt;
   final int concurrency;
+  final LLMThinkingEffort thinkingEffort;
 
   const LLMSettings({
     this.apiUrl = 'https://api.openai.com/v1',
@@ -331,6 +332,7 @@ class LLMSettings {
     this.model = 'gpt-3.5-turbo',
     this.prompt = '',
     this.concurrency = defaultConcurrency,
+    this.thinkingEffort = LLMThinkingEffort.auto,
   });
 
   static int normalizeConcurrency(int? value) {
@@ -345,6 +347,7 @@ class LLMSettings {
     String? model,
     String? prompt,
     int? concurrency,
+    LLMThinkingEffort? thinkingEffort,
   }) {
     return LLMSettings(
       apiUrl: apiUrl ?? this.apiUrl,
@@ -355,6 +358,7 @@ class LLMSettings {
       concurrency: concurrency == null
           ? this.concurrency
           : normalizeConcurrency(concurrency),
+      thinkingEffort: thinkingEffort ?? this.thinkingEffort,
     );
   }
 }
@@ -367,6 +371,8 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
   static const String modelPreferenceKey = '${_prefix}model';
   static const String promptPreferenceKey = '${_prefix}prompt';
   static const String concurrencyPreferenceKey = '${_prefix}concurrency';
+  static const String thinkingEffortPreferenceKey =
+      'llm_settings_thinking_effort';
 
   bool _changedLocally = false;
   bool _settingsLoaded = false;
@@ -396,6 +402,9 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
         concurrency: LLMSettings.normalizeConcurrency(
           prefs.getInt(concurrencyPreferenceKey),
         ),
+        thinkingEffort: LLMThinkingEffort.fromPreference(
+          prefs.getString(thinkingEffortPreferenceKey),
+        ),
       );
     } catch (e) {
       // ignore
@@ -424,6 +433,10 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
       await prefs.setInt(
         concurrencyPreferenceKey,
         normalizedSettings.concurrency,
+      );
+      await prefs.setString(
+        thinkingEffortPreferenceKey,
+        normalizedSettings.thinkingEffort.preferenceValue,
       );
     } catch (e) {
       // ignore
