@@ -45,10 +45,13 @@ void main() {
     expect(children.first.size, 1024);
     expect(
       children.first.mediaDownloadUrl,
-      'https://kiko.example/api/media/stream/hash-1?token=token-1',
+      'https://kiko.example/api/media/download/hash-1?token=token-1',
     );
     expect(children.last.title, 'readme.txt');
-    expect(children.last.mediaDownloadUrl, '/custom/media/hash-2');
+    expect(
+      children.last.mediaDownloadUrl,
+      'https://kiko.example/custom/media/hash-2?token=token-1',
+    );
   });
 
   test('keeps existing host schemes and omits fallback URLs without host', () {
@@ -67,7 +70,7 @@ void main() {
 
     expect(
       audioFiles.single.mediaDownloadUrl,
-      'http://localhost:3000/api/media/stream/hash-3?token=token-2',
+      'http://localhost:3000/api/media/download/hash-3?token=token-2',
     );
 
     const emptyHostBuilder = WorkTrackFileBuilder(host: '', token: 'token-3');

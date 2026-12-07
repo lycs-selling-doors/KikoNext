@@ -740,7 +740,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         ? Duration(milliseconds: (_seekValue * dur.inMilliseconds).round())
         : pos;
     final gain = ref.watch(audioGainSettingsProvider);
-    final gainBoostOn = gain.decibels > 0.5;
+    final gainActive = gain.decibels.abs() >= 0.25;
     final timerState = ref.watch(sleepTimerProvider);
     final asrState = ref.watch(localAsrProvider);
     final trackJob = asrState.jobForTrack(track.id);
@@ -935,27 +935,27 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
               ),
             ),
             InkWell(
-              onTap: () {
-                final nextDb = gainBoostOn ? 0.0 : 6.0;
+              onTap: () => _showGainDialog(context, p, gain.decibels),
+              onLongPress: () {
+                final nextDb = gainActive ? 0.0 : 2.0;
                 ref
                     .read(audioGainSettingsProvider.notifier)
                     .setDecibels(nextDb);
                 SnackBarUtil.showInfo(
                   context,
-                  gainBoostOn ? '已关闭响度提升 (0 dB)' : '已开启响度提升 (+6.0 dB)',
+                  gainActive ? '已关闭响度调节 (0 dB)' : '已开启轻度响度提升 (+2.0 dB)',
                 );
               },
-              onLongPress: () => _showGainDialog(context, p, gain.decibels),
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                 decoration: BoxDecoration(
-                  color: gainBoostOn
+                  color: gainActive
                       ? p.accent.withValues(alpha: 0.16)
                       : p.surface,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: gainBoostOn ? p.accent : p.border,
+                    color: gainActive ? p.accent : p.border,
                     width: 1,
                   ),
                 ),
@@ -965,15 +965,15 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                     Icon(
                       Icons.graphic_eq,
                       size: 14,
-                      color: gainBoostOn ? p.accent : p.muted,
+                      color: gainActive ? p.accent : p.muted,
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      gainBoostOn
-                          ? '+${gain.decibels.toStringAsFixed(0)}dB'
+                      gainActive
+                          ? AudioGainDialog.formatPillLabel(gain.decibels)
                           : '响度',
                       style: TextStyle(
-                        color: gainBoostOn ? p.accent : p.muted,
+                        color: gainActive ? p.accent : p.muted,
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1215,16 +1215,17 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                                   r'\.(lrc|vtt)$',
                                   caseSensitive: false,
                                 ).hasMatch(localPath);
-                            final title = ref
+                            final currentTrack = ref
                                 .read(currentTrackProvider)
-                                .valueOrNull
-                                ?.title;
+                                .valueOrNull;
                             Navigator.pop(sheetCtx);
                             SubtitlePolishDialog.show(
                               context,
                               localFilePath: canSave ? localPath : null,
                               initialLines: lyricState.lyrics,
-                              titleHint: title,
+                              titleHint: currentTrack?.title,
+                              workId: currentTrack?.workId,
+                              workTitle: currentTrack?.album ?? currentTrack?.title,
                             );
                           }
                         : null,
@@ -1296,51 +1297,9 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     KikoNextPalette p,
     double currentDb,
   ) {
-    double localDb = currentDb;
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: p.surface,
-        title: const Text('响度增益'),
-        content: StatefulBuilder(
-          builder: (ctx, setLocal) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Slider(
-                value: localDb,
-                min: AudioGainSettings.minDecibels,
-                max: AudioGainSettings.maxDecibels,
-                divisions: 48,
-                label:
-                    '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
-                onChanged: (v) {
-                  setLocal(() => localDb = v);
-                  ref.read(audioGainSettingsProvider.notifier).setDecibels(v);
-                },
-              ),
-              Text(
-                '${localDb >= 0 ? '+' : ''}${localDb.toStringAsFixed(1)} dB',
-                style: TextStyle(color: p.muted),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              ref
-                  .read(audioGainSettingsProvider.notifier)
-                  .setDecibels(AudioGainSettings.defaultDecibels);
-              Navigator.pop(ctx);
-            },
-            child: const Text('重置'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(S.of(context).confirm),
-          ),
-        ],
-      ),
+      builder: (_) => AudioGainDialog(palette: p, initialDb: currentDb),
     );
   }
 
@@ -1501,5 +1460,134 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         );
       }
     }
+  }
+}
+
+/// Gentle ASMR loudness adjustment dialog with preset chips and fine 0.5 dB control.
+class AudioGainDialog extends ConsumerStatefulWidget {
+  const AudioGainDialog({
+    super.key,
+    required this.palette,
+    required this.initialDb,
+  });
+
+  static const presets = <double>[-3.0, 0.0, 1.5, 2.5, 3.5, 5.0];
+
+  final KikoNextPalette palette;
+  final double initialDb;
+
+  static String formatPillLabel(double db) {
+    final normalized = AudioGainSettings.normalize(db);
+    if (normalized.abs() < 0.25) return '0dB';
+    final sign = normalized > 0 ? '+' : '';
+    final value = (normalized - normalized.roundToDouble()).abs() < 0.01
+        ? normalized.round().toString()
+        : normalized.toStringAsFixed(1);
+    return '$sign${value}dB';
+  }
+
+  @override
+  ConsumerState<AudioGainDialog> createState() => _AudioGainDialogState();
+}
+
+class _AudioGainDialogState extends ConsumerState<AudioGainDialog> {
+  late double _localDb;
+
+  @override
+  void initState() {
+    super.initState();
+    _localDb = AudioGainSettings.normalize(widget.initialDb);
+  }
+
+  void _updateDecibels(double value) {
+    final normalized = AudioGainSettings.normalize(value);
+    setState(() => _localDb = normalized);
+    ref.read(audioGainSettingsProvider.notifier).setDecibels(normalized);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final highGain = _localDb > 4.0;
+    return AlertDialog(
+      backgroundColor: p.surface,
+      title: const Text('响度增益'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final preset in AudioGainDialog.presets)
+                ChoiceChip(
+                  label: Text(
+                    AudioGainDialog.formatPillLabel(preset),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: (_localDb - preset).abs() < 0.1
+                          ? p.accent
+                          : p.muted,
+                    ),
+                  ),
+                  selected: (_localDb - preset).abs() < 0.1,
+                  selectedColor: p.accent.withValues(alpha: 0.16),
+                  backgroundColor: p.surface2,
+                  side: BorderSide(
+                    color: (_localDb - preset).abs() < 0.1
+                        ? p.accent
+                        : p.border,
+                  ),
+                  showCheckmark: false,
+                  onSelected: (_) => _updateDecibels(preset),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Slider(
+            value: _localDb.clamp(
+              AudioGainSettings.minDecibels,
+              AudioGainSettings.maxDecibels,
+            ),
+            min: AudioGainSettings.minDecibels,
+            max: AudioGainSettings.maxDecibels,
+            divisions: 48,
+            label:
+                '${_localDb >= 0 ? '+' : ''}${_localDb.toStringAsFixed(1)} dB',
+            onChanged: _updateDecibels,
+          ),
+          Text(
+            '${_localDb >= 0 ? '+' : ''}${_localDb.toStringAsFixed(1)} dB',
+            style: TextStyle(
+              color: highGain ? p.amber : p.muted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (highGain) ...[
+            const SizedBox(height: 6),
+            Text(
+              '增益较高，请注意保护听力并避免削波爆音',
+              style: TextStyle(color: p.amber, fontSize: 11.5),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            _updateDecibels(AudioGainSettings.defaultDecibels);
+            Navigator.pop(context);
+          },
+          child: const Text('重置'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(S.of(context).confirm),
+        ),
+      ],
+    );
   }
 }

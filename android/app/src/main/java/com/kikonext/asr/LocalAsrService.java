@@ -23,6 +23,7 @@ import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class LocalAsrService extends Service {
     private static final String CHANNEL = "kikonext_local_asr";
+    private static final String SILENT_CHANNEL = "kikonext_local_asr_silent";
     private static final int NOTIFICATION = 0x4b41;
     private static final int CHUNK_FRAMES = 800;
     private static final List<String> TEMP_FILES = List.of("audio.part", "audio", "stereo-16k.pcm", "vad.bin");
@@ -43,6 +45,8 @@ public final class LocalAsrService extends Service {
     private volatile boolean destroyed;
     private volatile Job active;
     private int startId;
+    private volatile int queuePosition;
+    private final Runnable notificationUpdate = this::updateNotification;
 
     private record Input(String jobId, String workId, String trackId, String trackTitle, String sourceType,
                          String source, Map<String, String> headers, String directory, String baseName) {
@@ -151,6 +155,7 @@ public final class LocalAsrService extends Service {
         private final Map<String, Map<String, Object>> previous = new LinkedHashMap<>();
         private Job running;
         private boolean cacheChecked;
+        private Runnable notificationUpdate;
 
         Queue(Context context, AsrEnvironment asr) {
             this.context = context;
@@ -167,6 +172,7 @@ public final class LocalAsrService extends Service {
             live.put(input.jobId(), job);
             publish(job, true);
             startService(job);
+            refreshNotification();
             return job.toMap();
         }
 
@@ -177,6 +183,7 @@ public final class LocalAsrService extends Service {
             job.stage = "paused";
             job.cancelCall();
             publish(job, true);
+            refreshNotification();
             return true;
         }
 
@@ -186,6 +193,7 @@ public final class LocalAsrService extends Service {
             job.stage = "queued";
             publish(job, true);
             startService(job);
+            refreshNotification();
             return !job.terminal();
         }
 
@@ -197,7 +205,58 @@ public final class LocalAsrService extends Service {
             job.cancelCall();
             publish(job, true);
             if (running != job) retire(job);
+            refreshNotification();
             return true;
+        }
+
+        synchronized int pauseAll() {
+            int count = 0;
+            for (String id : List.copyOf(live.keySet())) if (pause(id)) count++;
+            return count;
+        }
+
+        synchronized int resumeAll() {
+            int count = 0;
+            Job first = null;
+            for (Job job : live.values()) {
+                if (!"paused".equals(job.stage)) continue;
+                job.stage = "queued";
+                publish(job, true);
+                if (first == null) first = job;
+                count++;
+            }
+            if (first != null) {
+                startService(first);
+                if (first.terminal()) {
+                    stopPending("Android could not start the Local ASR foreground service");
+                    count = 0;
+                }
+                refreshNotification();
+            }
+            return count;
+        }
+
+        synchronized int cancelPending() {
+            int count = 0;
+            for (Job job : List.copyOf(live.values())) {
+                if (job != running && ("queued".equals(job.stage) || "paused".equals(job.stage))
+                        && cancel(job.input.jobId())) count++;
+            }
+            return count;
+        }
+
+        synchronized int queuedCount() {
+            return (int) live.values().stream().filter(job -> job != running && "queued".equals(job.stage)).count();
+        }
+
+        synchronized void setNotificationUpdate(Runnable update) { notificationUpdate = update; }
+
+        synchronized void clearNotificationUpdate(Runnable update) {
+            if (notificationUpdate == update) notificationUpdate = null;
+        }
+
+        synchronized void refreshNotification() {
+            if (notificationUpdate != null) asr.main.post(notificationUpdate);
         }
 
         private void startService(Job job) {
@@ -263,6 +322,7 @@ public final class LocalAsrService extends Service {
         synchronized void release(Job job) {
             if (job == running) running = null;
             if (job.terminal()) retire(job);
+            refreshNotification();
         }
 
         private void retire(Job job) {
@@ -312,7 +372,7 @@ public final class LocalAsrService extends Service {
         }
 
         synchronized void accept(Job job, Runnable check, AsmrSegmenter.SpeechSegment clip,
-                                 LlamaAsrEngine.Recognition result, double rtf) {
+                                 AsrInferenceBackend.Recognition result, double rtf) {
             check.run();
             job.stage = "transcribing";
             job.completed++;
@@ -399,8 +459,13 @@ public final class LocalAsrService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         asr = AsrEnvironment.get(this);
-        getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL, "Local ASR", NotificationManager.IMPORTANCE_LOW));
+        var manager = getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Local ASR", NotificationManager.IMPORTANCE_LOW));
+        var silent = new NotificationChannel(SILENT_CHANNEL, "Local ASR (silent)", NotificationManager.IMPORTANCE_MIN);
+        silent.setSound(null, null);
+        silent.enableVibration(false);
+        manager.createNotificationChannel(silent);
+        asr.jobs.setNotificationUpdate(notificationUpdate);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -422,16 +487,27 @@ public final class LocalAsrService extends Service {
 
     @Override public void onDestroy() {
         destroyed = true;
+        asr.jobs.clearNotificationUpdate(notificationUpdate);
         Job job = active;
         if (job != null) job.cancelCall();
         worker.shutdownNow();
         super.onDestroy();
     }
 
+    private void updateNotification() {
+        if (!destroyed && startId != 0 && asr.jobs.hasWork()) {
+            getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+        }
+    }
+
     private Notification notification() {
-        return new Notification.Builder(this, CHANNEL)
+        boolean silent = "silent_background".equals(asr.settings.get().performancePreset());
+        int position = active == null ? queuePosition + 1 : Math.max(1, queuePosition);
+        int total = position + asr.jobs.queuedCount() - (active == null ? 1 : 0);
+        String progress = total > 1 ? " (" + position + "/" + total + ")" : "";
+        return new Notification.Builder(this, silent ? SILENT_CHANNEL : CHANNEL)
                 .setContentTitle("KikoNext Local ASR")
-                .setContentText("Processing the transcription queue")
+                .setContentText("Processing the transcription queue" + progress)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
@@ -442,7 +518,9 @@ public final class LocalAsrService extends Service {
             Run run = asr.jobs.next();
             if (run == null) break;
             Job job = run.job();
+            queuePosition++;
             active = job;
+            asr.jobs.refreshNotification();
             int epoch = run.epoch();
             var wakeLock = getSystemService(PowerManager.class).newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "KikoNext:LocalAsr");
@@ -489,19 +567,20 @@ public final class LocalAsrService extends Service {
         }
         if (job.completed < job.total) {
             asr.jobs.stage(job, check, "loading_model", .36, "Preparing the local ASR model");
-            asr.jobs.backend(job, check, asr.engine.ensureLoaded(asr.settings.get(), check));
+            var configuration = asr.settings.get();
+            asr.jobs.backend(job, check, asr.backend(configuration).ensureLoaded(configuration, check));
             asr.jobs.stage(job, check, "transcribing", .4,
                     "Transcribing " + (job.total - job.completed) + " of " + job.total + " clips");
             for (int i = job.completed; i < job.total; i++) {
                 check.run();
-                if (i > 0) gap(asr.settings.get().preset().bulkGapMillis(), check);
+                if (i > 0) gap(asr.settings.get().bulkGapMillis(), check);
                 var clip = job.clips.get(i);
                 byte[] pcm = StereoAudioDecoder.readSegmentMono(job.decoded.pcmFile(), job.decoded.totalSamples(), clip);
                 transcribe(job, clip, pcm, check);
             }
         }
         asr.jobs.stage(job, check, "writing_subtitles", .95, "Writing LRC and WebVTT subtitles");
-        var paths = SubtitleWriter.write(Path.of(job.input.directory()), job.input.baseName(), job.cues);
+        var paths = SubtitleWriter.write(Paths.get(job.input.directory()), job.input.baseName(), job.cues);
         asr.jobs.complete(job, paths);
     }
 
@@ -530,7 +609,7 @@ public final class LocalAsrService extends Service {
         var extractor = new StereoPcenExtractor();
         Path values = job.directory.resolve("vad.bin");
         try (var reader = new StereoAudioDecoder.Reader(pcm.pcmFile(), pcm.totalSamples());
-             var vad = V3CrnnVad.fromAssets(getAssets());
+             var vad = asr.openVad(getAssets());
              var file = FileChannel.open(values, StandardOpenOption.READ, StandardOpenOption.WRITE,
                      StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
             final int frameBytes = 3 * Float.BYTES;
@@ -570,19 +649,23 @@ public final class LocalAsrService extends Service {
         while (true) {
             check.run();
             var configuration = asr.settings.get();
-            LlamaAsrEngine.Recognition result;
+            var inference = asr.backend(configuration);
+            AsrInferenceBackend.Recognition result;
             try {
-                result = asr.engine.transcribe(pcm, configuration, check, job.call, backend -> asr.jobs.backend(job, check, backend));
+                result = inference.transcribe(pcm, configuration, check, job.call,
+                        backend -> asr.jobs.backend(job, check, backend));
             } catch (IOException failure) {
                 check.run();
-                if (job.reloadedClip || !asr.engine.needsTransportRecovery(failure)) throw failure;
+                if (job.reloadedClip || !(inference instanceof LlamaAsrEngine llama)
+                        || !llama.needsTransportRecovery(failure)) throw failure;
                 asr.jobs.stage(job, check, "recovering", job.progress, "Reloading the runtime after a transport error");
                 job.reloadedClip = true;
-                asr.engine.unloadRuntime();
+                inference.unload();
                 if (watchdog != null) watchdog.resetStrikes();
                 continue;
             }
-            RtfWatchdog current = job.watchdogs.computeIfAbsent(job.backend, RtfWatchdog::new);
+            RtfWatchdog current = job.watchdogs.computeIfAbsent(job.backend, name ->
+                    new RtfWatchdog("ONNX".equals(name) ? "CPU" : name));
             if (current != watchdog || previous == null || configuration.rtfWatchdogEnabled() != previous.rtfWatchdogEnabled()
                     || !java.util.Objects.equals(configuration.rtfManualLimit(), previous.rtfManualLimit())) current.resetStrikes();
             watchdog = current;
@@ -599,7 +682,7 @@ public final class LocalAsrService extends Service {
             if (decision == RtfWatchdog.Decision.RELOAD) {
                 if (job.reloadedClip) throw new IOException("ASR clip exceeded the RTF limit after reloading");
                 job.reloadedClip = true;
-                asr.engine.unloadRuntime();
+                inference.unload();
             }
         }
     }

@@ -6,18 +6,18 @@ import '../../l10n/app_localizations.dart';
 import '../models/search_type.dart';
 import '../providers/auth_provider.dart';
 import '../providers/search_history_provider.dart';
+import '../providers/tag_catalog_provider.dart';
 import '../utils/l10n_extensions.dart';
 import '../utils/server_utils.dart';
 import '../utils/snackbar_util.dart';
-import '../utils/tag_localizer.dart';
 import '../utils/ui_tokens.dart';
-import '../services/log_service.dart';
 import '../widgets/scrollable_appbar.dart';
 import '../widgets/download_fab.dart';
 import '../widgets/floating_feed_toolbar.dart';
 import '../widgets/liquid_glass_dropdown.dart';
 import '../widgets/liquid_glass_layout.dart';
 import '../widgets/search_condition_chip.dart';
+import '../widgets/tag_picker_sheet.dart';
 import '../widgets/confirmation_dialog.dart';
 import 'search_result_screen.dart';
 
@@ -52,6 +52,29 @@ class SearchCondition {
   }
 }
 
+final _searchEntitiesProvider = FutureProvider.autoDispose
+    .family<List<Map<String, dynamic>>, SearchType>((ref, type) async {
+      ref.watch(authProvider.select((s) => (s.host, s.isAuthenticated)));
+      final api = ref.watch(kikoeruApiServiceProvider);
+      final data = type == SearchType.va
+          ? await api.getAllVas()
+          : await api.getAllCircles();
+      final items = List<Map<String, dynamic>>.from(data);
+      items.sort((a, b) => _entityCount(b).compareTo(_entityCount(a)));
+      return items;
+    });
+
+int _entityCount(Map<String, dynamic> item) =>
+    int.tryParse('${item['count']}') ?? 0;
+
+class _SearchSuggestion {
+  const _SearchSuggestion(this.name, this.label, this.count);
+
+  final String name;
+  final String label;
+  final int count;
+}
+
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
 
@@ -64,9 +87,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
   final _searchController = TextEditingController();
   final _conditionsScrollController = ScrollController(); // 用于搜索条件横向滚动
   final List<SearchCondition> _searchConditions = [];
-  Key _autocompleteKey = UniqueKey(); // 用于强制刷新 Autocomplete
-  FocusNode _searchFocusNode =
-      FocusNode(); // 用于控制焦点（非 final，因为会在 Autocomplete 中重新赋值）
+  final FocusNode _searchFocusNode = FocusNode();
+  var _nextConditionId = 0;
 
   SearchType _currentSearchType = SearchType.keyword;
   bool _isExcludeMode = false; // 是否处于反选（排除）模式
@@ -75,20 +97,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
   SalesRange _salesRange = SalesRange.all;
   bool _showAdvancedFilters = false;
 
-  // 建议列表数据（使用原始 JSON 以保留 count 字段）
-  List<Map<String, dynamic>> _allTags = [];
-  List<Map<String, dynamic>> _allVas = [];
-  List<Map<String, dynamic>> _allCircles = [];
-  bool _isLoadingSuggestions = false;
-
   @override
-  bool get wantKeepAlive => true; // 保持状态不被销毁
-
-  @override
-  void initState() {
-    super.initState();
-    _loadSuggestions();
-  }
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
@@ -98,89 +108,61 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     super.dispose();
   }
 
-  // 加载建议数据
-  Future<void> _loadSuggestions() async {
-    if (_currentSearchType == SearchType.keyword ||
-        _currentSearchType == SearchType.rjNumber) {
-      return; // 关键词和RJ号不需要建议列表
+  String _tagLabel(String name, List<TagCatalogItem> tags) =>
+      catalogTagLabel(name, tags, Localizations.localeOf(context));
+
+  String _canonicalTag(String input) {
+    final catalog = ref.read(tagCatalogProvider);
+    final tags = catalog.isLoading ? null : catalog.asData?.value;
+    if (tags == null) return input;
+    final normalized = input.toLowerCase();
+    for (final tag in tags) {
+      if (tag.name.toLowerCase() == normalized) return tag.name;
     }
-
-    setState(() => _isLoadingSuggestions = true);
-
-    try {
-      final api = ref.read(kikoeruApiServiceProvider);
-
-      switch (_currentSearchType) {
-        case SearchType.tag:
-          if (_allTags.isEmpty) {
-            final data = await api.getAllTags();
-            _allTags = List<Map<String, dynamic>>.from(data);
-            // 按 count 字段从大到小排序
-            _allTags.sort(
-              (a, b) => (b['count'] ?? 0).compareTo(a['count'] ?? 0),
-            );
-          }
-          break;
-        case SearchType.va:
-          if (_allVas.isEmpty) {
-            final data = await api.getAllVas();
-            _allVas = List<Map<String, dynamic>>.from(data);
-            // 按 count 字段从大到小排序
-            _allVas.sort(
-              (a, b) => (b['count'] ?? 0).compareTo(a['count'] ?? 0),
-            );
-          }
-          break;
-        case SearchType.circle:
-          if (_allCircles.isEmpty) {
-            final data = await api.getAllCircles();
-            _allCircles = List<Map<String, dynamic>>.from(data);
-            // 按 count 字段从大到小排序
-            _allCircles.sort(
-              (a, b) => (b['count'] ?? 0).compareTo(a['count'] ?? 0),
-            );
-          }
-          break;
-        default:
-          break;
+    for (final tag in tags) {
+      if (tag.labelFor(Localizations.localeOf(context)).toLowerCase() ==
+          normalized) {
+        return tag.name;
       }
-
-      // 数据加载完成后刷新 Autocomplete
-      setState(() {
-        _autocompleteKey = UniqueKey();
-      });
-    } catch (e) {
-      logOutput('加载建议列表失败: $e');
-    } finally {
-      setState(() => _isLoadingSuggestions = false);
     }
+    return input;
   }
 
-  void _addSearchCondition() {
-    final value = _searchController.text.trim();
-    if (value.isEmpty) {
+  SearchCondition _condition(SearchType type, String value, bool exclude) =>
+      SearchCondition(
+        id: '${_nextConditionId++}',
+        type: type,
+        value: value,
+        isExclude: exclude,
+      );
+
+  void _addSearchCondition({String? canonicalValue}) {
+    final input = (canonicalValue ?? _searchController.text).trim();
+    if (input.isEmpty) {
       SnackBarUtil.showWarning(context, S.of(context).enterSearchContent);
       return;
     }
-
+    final value = _currentSearchType == SearchType.tag
+        ? canonicalValue ?? _canonicalTag(input)
+        : input;
     setState(() {
+      if (_currentSearchType == SearchType.tag) {
+        _searchConditions.removeWhere(
+          (condition) =>
+              condition.type == SearchType.tag && condition.value == value,
+        );
+      }
       _searchConditions.add(
-        SearchCondition(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          type: _currentSearchType,
-          value: value,
-          isExclude: _isExcludeMode,
-        ),
+        _condition(_currentSearchType, value, _isExcludeMode),
       );
       _searchController.clear();
-      // 添加后重置为正选模式
       _isExcludeMode = false;
     });
+    _searchFocusNode.unfocus();
+    _scrollToLatestCondition();
+  }
 
-    // 取消焦点，关闭下拉框
-    FocusScope.of(context).unfocus();
-
-    // 自动滚动到最新添加的标签位置
+  void _scrollToLatestCondition() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_conditionsScrollController.hasClients) {
         _conditionsScrollController.animateTo(
@@ -192,6 +174,86 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     });
   }
 
+  Future<void> _browseTags() async {
+    _searchFocusNode.unfocus();
+    final currentTags = _searchConditions.where(
+      (c) => c.type == SearchType.tag,
+    );
+    final selection = await TagPickerSheet.show(
+      context,
+      includedTags: {
+        for (final c in currentTags)
+          if (!c.isExclude) c.value,
+      },
+      excludedTags: {
+        for (final c in currentTags)
+          if (c.isExclude) c.value,
+      },
+    );
+    if (!mounted || selection == null) return;
+    setState(() {
+      _searchConditions.removeWhere((c) => c.type == SearchType.tag);
+      _searchConditions.addAll([
+        for (final name in selection.includedTags)
+          _condition(SearchType.tag, name, false),
+        for (final name in selection.excludedTags)
+          _condition(SearchType.tag, name, true),
+      ]);
+    });
+    _scrollToLatestCondition();
+  }
+
+  List<Widget> _buildPopularTags(
+    List<TagCatalogItem> tags,
+    Locale locale,
+    ThemeData theme,
+  ) {
+    return [
+      Row(
+        children: [
+          Expanded(child: Text('热门标签', style: theme.textTheme.titleSmall)),
+          TextButton(onPressed: _browseTags, child: const Text('浏览全部标签')),
+        ],
+      ),
+      if (tags.isNotEmpty)
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final tag in tags.take(8))
+              TagSelectionChip(
+                label: tag.labelFor(locale),
+                included: _searchConditions.any(
+                  (c) =>
+                      c.type == SearchType.tag &&
+                      c.value == tag.name &&
+                      !c.isExclude,
+                ),
+                excluded: _searchConditions.any(
+                  (c) =>
+                      c.type == SearchType.tag &&
+                      c.value == tag.name &&
+                      c.isExclude,
+                ),
+                onTap: () {
+                  setState(() {
+                    final count = _searchConditions.length;
+                    _searchConditions.removeWhere(
+                      (c) => c.type == SearchType.tag && c.value == tag.name,
+                    );
+                    if (_searchConditions.length == count) {
+                      _searchConditions.add(
+                        _condition(SearchType.tag, tag.name, false),
+                      );
+                    }
+                  });
+                  _scrollToLatestCondition();
+                },
+              ),
+          ],
+        ),
+    ];
+  }
+
   void _removeSearchCondition(String id) {
     setState(() {
       _searchConditions.removeWhere((condition) => condition.id == id);
@@ -199,6 +261,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
   }
 
   Future<void> _performSearch() async {
+    if (_searchController.text.trim().isNotEmpty) _addSearchCondition();
     if (_searchConditions.isEmpty) {
       SnackBarUtil.showWarning(
         context,
@@ -227,13 +290,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     final searchKeyword = searchParts.join(' ');
 
     // 构建搜索条件列表用于显示
-    final searchParams = {
+    final catalog = ref.read(tagCatalogProvider);
+    final tags = catalog.isLoading
+        ? const <TagCatalogItem>[]
+        : catalog.asData?.value ?? const <TagCatalogItem>[];
+    final searchParams = <String, dynamic>{
       'keyword': searchKeyword,
       'conditions': _searchConditions
           .map(
             (c) => {
               'type': c.type.localizedLabel(context),
               'value': c.value,
+              if (c.type == SearchType.tag)
+                'displayValue': _tagLabel(c.value, tags),
               'isExclude': c.isExclude,
             },
           )
@@ -257,10 +326,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
       final value = c.type == SearchType.rjNumber
           ? 'RJ${c.value}'
           : c.type == SearchType.tag
-          ? TagLocalizer.localizeByName(
-              c.value,
-              Localizations.localeOf(context),
-            )
+          ? _tagLabel(c.value, tags)
           : c.value;
       return '$prefix${c.type.localizedLabel(context)}: $value';
     }).toList();
@@ -320,10 +386,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
       child: Scaffold(
         floatingActionButton: const DownloadFab(),
         appBar: ScrollableAppBar(
-          title: Text(
-            S.of(context).search,
-            style: UiTextStyles.pageTitle,
-          ),
+          title: Text(S.of(context).search, style: UiTextStyles.pageTitle),
           clipBehavior: Clip.none,
           actions: [
             // 筛选按钮移到右上角
@@ -452,6 +515,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
 
   List<Widget> _buildMainContentChildren(bool isLandscape) {
     final theme = Theme.of(context);
+    final locale = Localizations.localeOf(context);
+    final catalog = ref.watch(tagCatalogProvider);
+    final tags = catalog.isLoading
+        ? const <TagCatalogItem>[]
+        : catalog.asData?.value ?? const <TagCatalogItem>[];
+    final entityCatalog = switch (_currentSearchType) {
+      SearchType.va || SearchType.circle => ref.watch(
+        _searchEntitiesProvider(_currentSearchType),
+      ),
+      _ => null,
+    };
+    final entities =
+        entityCatalog?.asData?.value ?? const <Map<String, dynamic>>[];
+    final suggestionsLoading = _currentSearchType == SearchType.tag
+        ? catalog.isLoading
+        : entityCatalog?.isLoading ?? false;
 
     return [
       if (_searchConditions.isNotEmpty) ...[
@@ -468,10 +547,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
               final displayValue = condition.type == SearchType.rjNumber
                   ? 'RJ${condition.value}'
                   : condition.type == SearchType.tag
-                  ? TagLocalizer.localizeByName(
-                      condition.value,
-                      Localizations.localeOf(context),
-                    )
+                  ? catalogTagLabel(condition.value, tags, locale)
                   : condition.value;
 
               return Padding(
@@ -563,68 +639,40 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                   (_currentSearchType == SearchType.tag ||
                       _currentSearchType == SearchType.va ||
                       _currentSearchType == SearchType.circle)
-                  ? Autocomplete<String>(
-                      key: _autocompleteKey,
-                      optionsBuilder: (TextEditingValue textEditingValue) {
-                        List<Map<String, dynamic>> sourceList;
-                        switch (_currentSearchType) {
-                          case SearchType.tag:
-                            sourceList = _allTags;
-                            break;
-                          case SearchType.va:
-                            sourceList = _allVas;
-                            break;
-                          case SearchType.circle:
-                            sourceList = _allCircles;
-                            break;
-                          default:
-                            sourceList = [];
+                  ? RawAutocomplete<_SearchSuggestion>(
+                      key: ValueKey(_currentSearchType),
+                      focusNode: _searchFocusNode,
+                      textEditingController: _searchController,
+                      displayStringForOption: (option) => option.name,
+                      optionsBuilder: (value) {
+                        final query = value.text.trim().toLowerCase();
+                        if (_currentSearchType == SearchType.tag) {
+                          return tags
+                              .where((tag) => tag.matches(query, locale))
+                              .map(
+                                (tag) => _SearchSuggestion(
+                                  tag.name,
+                                  tag.labelFor(locale),
+                                  tag.count,
+                                ),
+                              );
                         }
-
-                        List<Map<String, dynamic>> filteredList;
-                        if (textEditingValue.text.trim().isEmpty) {
-                          filteredList = sourceList.toList();
-                        } else {
-                          final query = textEditingValue.text
-                              .trim()
-                              .toLowerCase();
-                          filteredList = sourceList.where((item) {
-                            final name = (item['name'] ?? item['title'] ?? '')
-                                .toString();
-                            if (name.toLowerCase().contains(query)) return true;
-                            // Also search by localized name for tags
-                            if (_currentSearchType == SearchType.tag) {
-                              final id = item['id'] as int?;
-                              if (id != null) {
-                                final localizedName = TagLocalizer.localize(
-                                  id,
-                                  name,
-                                  Localizations.localeOf(context),
-                                ).toLowerCase();
-                                if (localizedName.contains(query)) return true;
-                              }
-                            }
-                            return false;
-                          }).toList();
-                        }
-
-                        return filteredList.map((item) {
-                          final name = (item['name'] ?? item['title'] ?? '')
-                              .toString();
-                          final count = item['count'] ?? 0;
-                          final displayName =
-                              (_currentSearchType == SearchType.tag &&
-                                  item['id'] != null)
-                              ? TagLocalizer.localize(
-                                  item['id'] as int,
-                                  name,
-                                  Localizations.localeOf(context),
-                                )
-                              : name;
-                          return '$displayName ($count)';
-                        });
+                        return entities
+                            .map((item) {
+                              final name = (item['name'] ?? item['title'] ?? '')
+                                  .toString();
+                              return _SearchSuggestion(
+                                name,
+                                name,
+                                _entityCount(item),
+                              );
+                            })
+                            .where(
+                              (item) =>
+                                  item.name.isNotEmpty &&
+                                  item.name.toLowerCase().contains(query),
+                            );
                       },
-                      optionsMaxHeight: 300,
                       optionsViewBuilder: (context, onSelected, options) {
                         final highlightedIndex =
                             AutocompleteHighlightedOption.of(context);
@@ -641,7 +689,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                                 return Semantics(
                                   button: true,
                                   child: InkWell(
-                                    key: ValueKey(option),
+                                    key: ValueKey(option.name),
                                     onTap: () => onSelected(option),
                                     child: Container(
                                       color: highlightedIndex == index
@@ -651,7 +699,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                                         horizontal: 16,
                                         vertical: 12,
                                       ),
-                                      child: Text(option),
+                                      child: Text(
+                                        '${option.label} (${option.count})',
+                                      ),
                                     ),
                                   ),
                                 );
@@ -660,49 +710,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                           ),
                         );
                       },
-                      onSelected: (String selection) {
-                        final name = selection.substring(
-                          0,
-                          selection.lastIndexOf(' ('),
+                      onSelected: (option) =>
+                          _addSearchCondition(canonicalValue: option.name),
+                      fieldViewBuilder: (context, controller, focusNode, _) {
+                        return TextField(
+                          controller: controller,
+                          focusNode: focusNode,
+                          decoration: _searchInputDecoration(
+                            theme,
+                            suffixIcon: suggestionsLoading
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12.0),
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _performSearch(),
                         );
-                        _searchController.text = name;
-                        _addSearchCondition();
                       },
-                      fieldViewBuilder:
-                          (context, controller, focusNode, onSubmitted) {
-                            _searchFocusNode = focusNode;
-                            controller.text = _searchController.text;
-                            controller.addListener(() {
-                              _searchController.text = controller.text;
-                            });
-                            return TextField(
-                              controller: controller,
-                              focusNode: focusNode,
-                              decoration: _searchInputDecoration(
-                                theme,
-                                suffixIcon: _isLoadingSuggestions
-                                    ? const Padding(
-                                        padding: EdgeInsets.all(12.0),
-                                        child: SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                              textInputAction: TextInputAction.done,
-                              onSubmitted: (_) {
-                                onSubmitted();
-                                _addSearchCondition();
-                              },
-                            );
-                          },
                     )
                   : TextField(
                       controller: _searchController,
+                      focusNode: _searchFocusNode,
                       decoration: _searchInputDecoration(theme),
                       keyboardType: _currentSearchType == SearchType.rjNumber
                           ? TextInputType.number
@@ -711,7 +747,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                           ? [FilteringTextInputFormatter.digitsOnly]
                           : null,
                       textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _addSearchCondition(),
+                      onSubmitted: (_) => _performSearch(),
                     ),
             ),
           ),
@@ -731,6 +767,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
         ],
       ),
       const SizedBox(height: 12),
+      ..._buildPopularTags(tags, locale, theme),
+      const SizedBox(height: 12),
       if (!isLandscape && _showAdvancedFilters) ...[
         const Divider(),
         const SizedBox(height: 8),
@@ -739,13 +777,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
       SizedBox(
         width: double.infinity,
         child: FilledButton.icon(
-          onPressed: _searchConditions.isEmpty ? null : _performSearch,
+          onPressed: _performSearch,
           icon: const Icon(Icons.search),
-          label: Text(
-            _searchConditions.isEmpty
-                ? S.of(context).enterSearchContent
-                : '${S.of(context).search} (${_searchConditions.length})',
-          ),
+          label: Text(S.of(context).search),
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(48),
             shape: const StadiumBorder(),
@@ -885,10 +919,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                   _currentSearchType = type;
                   _isExcludeMode = false;
                   _searchController.clear();
-                  _autocompleteKey = UniqueKey();
-                  if (supportsExclude) {
-                    _loadSuggestions();
-                  }
                 }
               });
             },

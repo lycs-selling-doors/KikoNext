@@ -6,6 +6,8 @@ import android.os.Looper;
 
 import okhttp3.OkHttpClient;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -28,6 +30,7 @@ final class AsrEnvironment {
     final AsrRuntimeLog log;
     final AsrModelManager models;
     final LlamaAsrEngine engine;
+    final OnnxAsrEngine onnx;
     final LocalAsrService.Queue jobs;
 
     private volatile Consumer<Map<String, Object>> listener;
@@ -36,9 +39,64 @@ final class AsrEnvironment {
         settings = new AsrSettingsStore(context);
         log = new AsrRuntimeLog(this::emit);
         models = new AsrModelManager(context, http, settings, this::emit);
-        engine = new LlamaAsrEngine(context, models, settings, log, this::emit);
+        engine = new LlamaAsrEngine(context, models, settings, log, ignored -> publishRuntime());
+        onnx = new OnnxAsrEngine(models, settings, log, ignored -> publishRuntime());
         jobs = new LocalAsrService.Queue(context, this);
-        commands.execute(engine::verifyVadAsset);
+        commands.execute(() -> {
+            models.initializeRegistry();
+            engine.verifyVadAsset();
+        });
+    }
+
+    AsrInferenceBackend backend(AsrSettingsStore.Settings configuration) {
+        if ("onnx".equals(models.activeModel(configuration.activeModelId()).format())) {
+            if (Boolean.TRUE.equals(engine.runtimeInfo().get("modelLoaded"))) engine.unload();
+            return onnx;
+        }
+        if (Boolean.TRUE.equals(onnx.runtimeInfo().get("modelLoaded"))) onnx.unload();
+        return engine;
+    }
+
+    Map<String, Object> runtimeInfo() {
+        var configuration = settings.get();
+        var entry = models.activeModel(configuration.activeModelId());
+        var info = engine.runtimeInfo();
+        if ("onnx".equals(entry.format())) {
+            var backendModes = info.get("supportedBackends");
+            info.putAll(onnx.runtimeInfo());
+            info.put("supportedBackends", backendModes);
+        }
+        if (!entry.id().equals(info.get("activeModelId"))) {
+            info.put("modelLoaded", false);
+            info.put("activeBackend", null);
+            info.put("activeAffinityMask", null);
+        }
+        info.put("activeModelId", entry.id());
+        info.put("activeModelFormat", entry.format());
+        return info;
+    }
+
+    void publishRuntime() { emit(Map.of("type", "runtime_update", "runtime", runtimeInfo())); }
+
+    void unloadRuntime() {
+        engine.unload();
+        onnx.unload();
+    }
+
+    void refreshIdleTimers() {
+        engine.refreshIdleTimer();
+        onnx.refreshIdleTimer();
+    }
+
+    V3CrnnVad openVad(android.content.res.AssetManager assets) throws IOException, ai.onnxruntime.OrtException {
+        String path = settings.get().customVadPath();
+        if (path != null) {
+            try { return V3CrnnVad.fromFile(new File(path)); }
+            catch (IOException | ai.onnxruntime.OrtException | RuntimeException failure) {
+                log.add("WARN", "VAD", "Could not load custom VAD, using the bundled model");
+            }
+        }
+        return V3CrnnVad.fromAssets(assets);
     }
 
     void setListener(Consumer<Map<String, Object>> listener) { this.listener = listener; }

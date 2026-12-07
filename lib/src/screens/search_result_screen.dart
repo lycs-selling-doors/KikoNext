@@ -6,9 +6,9 @@ import '../models/sort_options.dart';
 import '../providers/search_result_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/subtitle_library_provider.dart';
 import '../services/log_service.dart';
 import '../widgets/works_grid_view.dart';
-import '../widgets/virtualized_sliver_collection.dart';
 import '../widgets/sort_dialog.dart';
 import '../widgets/global_audio_player_wrapper.dart';
 import '../widgets/download_fab.dart';
@@ -39,13 +39,21 @@ class SearchResultScreen extends StatelessWidget {
         searchResultProvider.overrideWith((ref) {
           final apiService = ref.watch(kikoeruApiServiceProvider);
           final pageSize = ref.read(pageSizeProvider);
-          final notifier =
-              SearchResultNotifier(apiService, ref, initialPageSize: pageSize);
+          final notifier = SearchResultNotifier(
+            apiService,
+            ref,
+            initialPageSize: pageSize,
+          );
 
           ref.listen(pageSizeProvider, (previous, next) {
             if (previous != next) {
               notifier.updatePageSize(next);
             }
+          });
+
+          ref.listen(blockedItemsProvider, (_, _) => notifier.reapplyFilters());
+          ref.listen(subtitleLibraryProvider, (_, _) {
+            if (notifier.isSubtitleFilterActive) notifier.reapplyFilters();
           });
 
           return notifier;
@@ -83,12 +91,17 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
   void initState() {
     super.initState();
     logOutput(
-        '[SearchResult] Screen initialized with keyword: ${widget.keyword}, type: ${widget.searchTypeLabel}');
+      '[SearchResult] Screen initialized with keyword: ${widget.keyword}, type: ${widget.searchTypeLabel}',
+    );
     // Load initial data
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       logOutput(
-          '[SearchResult] Starting search with params: ${widget.searchParams}');
-      ref.read(searchResultProvider.notifier).initializeSearch(
+        '[SearchResult] Starting search with params: ${widget.searchParams}',
+      );
+      ref
+          .read(searchResultProvider.notifier)
+          .initializeSearch(
             keyword: widget.keyword,
             searchParams: widget.searchParams,
           );
@@ -109,8 +122,10 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
         currentOption: state.sortOption,
         currentDirection: state.sortDirection,
         availableOptions: SortOrder.values
-            .where((option) =>
-                option != SortOrder.nsfw && option != SortOrder.updatedAt)
+            .where(
+              (option) =>
+                  option != SortOrder.nsfw && option != SortOrder.updatedAt,
+            )
             .toList(),
         onSort: (option, direction) {
           ref.read(searchResultProvider.notifier).updateSort(option, direction);
@@ -156,8 +171,9 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
     final horizontalPadding = FloatingToolbarLayout.horizontalPadding(context);
 
     final topPadding = MediaQuery.paddingOf(context).top;
-    final systemOverlayStyle =
-        transparentSystemBarsForBrightness(Theme.of(context).brightness);
+    final systemOverlayStyle = transparentSystemBarsForBrightness(
+      Theme.of(context).brightness,
+    );
 
     return GlobalAudioPlayerWrapper(
       child: AnnotatedRegion(
@@ -199,7 +215,8 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
                           ),
                           FloatingToolbarIconButton(
                             icon: _getSubtitleFilterIcon(
-                                searchState.subtitleFilter),
+                              searchState.subtitleFilter,
+                            ),
                             tooltip: SubtitleFilterMode.fromValue(
                               searchState.subtitleFilter,
                             ).localizedTooltip(context),
@@ -249,7 +266,9 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
             final isExclude = condition['isExclude'] as bool? ?? false;
             // RJ号需要添加RJ前缀显示
             final isRjNumber = RegExp(r'^\d+$').hasMatch(value);
-            final displayValue = isRjNumber ? 'RJ$value' : value;
+            final displayValue =
+                condition['displayValue'] as String? ??
+                (isRjNumber ? 'RJ$value' : value);
 
             return SearchConditionChip(
               avatar: Icon(
@@ -371,6 +390,7 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
   }
 
   Widget _buildBody(SearchResultState searchState) {
+    final notifier = ref.read(searchResultProvider.notifier);
     if (searchState.error != null) {
       return AsyncStateView(
         icon: Icon(
@@ -385,8 +405,8 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
         message: Text(
           searchState.error!,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
           textAlign: TextAlign.center,
         ),
         action: ElevatedButton.icon(
@@ -412,48 +432,35 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
           S.of(context).noResults,
           style: Theme.of(context).textTheme.headlineSmall,
         ),
+        action:
+            searchState.hasMore &&
+                (searchState.canScanMore || searchState.loadMoreError != null)
+            ? TextButton(
+                onPressed: notifier.loadMore,
+                child: Text(
+                  searchState.loadMoreError == null
+                      ? '继续扫描'
+                      : S.of(context).retry,
+                ),
+              )
+            : null,
       );
     }
 
-    return WorksGridView(
+    final grid = WorksGridView(
       works: searchState.works,
       layoutType: searchState.layoutType.toWorksLayoutType(),
       scrollController: _scrollController,
       isLoading: searchState.isLoading,
-      isRefreshing: false,
+      isRefreshing: searchState.isRefreshing,
       isLoadingMore: searchState.isLoadingMore,
-      hasMore: searchState.hasMore,
+      hasMore: searchState.hasMore && !searchState.canScanMore,
       error: searchState.error,
       loadMoreError: searchState.loadMoreError,
-      onRetry: () => ref.read(searchResultProvider.notifier).refresh(),
-      showInlineLoadingIndicator: searchState.isLoading,
-      pagination: VirtualizedPagination(
-        currentPage: searchState.currentPage,
-        pageSize: searchState.pageSize,
-        totalCount: searchState.totalCount,
-        hasMore: searchState.hasMore,
-        isLoading: searchState.isLoading || searchState.isRefreshing,
-        onPreviousPage: () => ref
-            .read(searchResultProvider.notifier)
-            .goToPage(searchState.currentPage - 1),
-        onNextPage: () => ref
-            .read(searchResultProvider.notifier)
-            .goToPage(searchState.currentPage + 1),
-        onGoToPage: ref.read(searchResultProvider.notifier).goToPage,
-        nextPageOnOverscroll: true,
-        scrollDuration: const Duration(milliseconds: 300),
-        scrollCurve: Curves.easeOut,
-        endMessage: S.of(context).reachedEnd,
-        extraBuilder: searchState.rawWorks.length > searchState.works.length
-            ? (context) => Text(
-                  '${searchState.rawWorks.length - searchState.works.length} filtered',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                  ),
-                )
-            : null,
-      ),
+      onRetry: notifier.refresh,
+      onRefresh: notifier.refresh,
+      onLoadMore: notifier.loadMore,
+      showEndMessage: !searchState.hasMore,
       sliversBefore: [
         SliverToBoxAdapter(
           child: Padding(
@@ -473,6 +480,13 @@ class _SearchResultContentState extends ConsumerState<_SearchResultContent> {
             ),
           ),
         ),
+      ],
+    );
+    return Column(
+      children: [
+        Expanded(child: grid),
+        if (searchState.canScanMore)
+          TextButton(onPressed: notifier.loadMore, child: const Text('继续扫描')),
       ],
     );
   }

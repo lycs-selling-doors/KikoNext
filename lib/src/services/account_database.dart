@@ -32,7 +32,7 @@ class AccountDatabase {
 
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -47,6 +47,8 @@ class AccountDatabase {
         host TEXT NOT NULL,
         isActive INTEGER NOT NULL DEFAULT 0,
         serverCookie TEXT,
+        authMode TEXT NOT NULL DEFAULT 'credentials',
+        siteLabel TEXT,
         createdAt TEXT,
         lastUsedAt TEXT
       )
@@ -54,8 +56,25 @@ class AccountDatabase {
   }
 
   Future<void> _upgradeDB(Database db, int oldVersion, int newVersion) async {
-    if (oldVersion < 2) {
+    final columns = (await db.rawQuery('PRAGMA table_info(accounts)'))
+        .map((column) => column['name'])
+        .toSet();
+    if (!columns.contains('serverCookie')) {
       await db.execute('ALTER TABLE accounts ADD COLUMN serverCookie TEXT');
+    }
+    if (!columns.contains('authMode')) {
+      await db.execute(
+        "ALTER TABLE accounts ADD COLUMN authMode TEXT NOT NULL DEFAULT 'credentials'",
+      );
+      await db.update(
+        'accounts',
+        {'authMode': AccountAuthMode.guest.storageValue},
+        where: 'username = ? AND password = ?',
+        whereArgs: ['guest', 'guest'],
+      );
+    }
+    if (!columns.contains('siteLabel')) {
+      await db.execute('ALTER TABLE accounts ADD COLUMN siteLabel TEXT');
     }
   }
 
@@ -121,8 +140,13 @@ class AccountDatabase {
 
     late final int result;
     await db.transaction((txn) async {
-      // If setting this account as active, deactivate others
-      if (account.isActive) {
+      result = await txn.update(
+        'accounts',
+        account.toMap(),
+        where: 'id = ?',
+        whereArgs: [account.id],
+      );
+      if (result > 0 && account.isActive) {
         await txn.update(
           'accounts',
           {'isActive': 0},
@@ -130,13 +154,6 @@ class AccountDatabase {
           whereArgs: [1, account.id],
         );
       }
-
-      result = await txn.update(
-        'accounts',
-        account.toMap(),
-        where: 'id = ?',
-        whereArgs: [account.id],
-      );
     });
     return result;
   }
@@ -155,10 +172,6 @@ class AccountDatabase {
 
     late final int result;
     await db.transaction((txn) async {
-      // Deactivate all accounts
-      await txn.update('accounts', {'isActive': 0});
-
-      // Activate the selected account and update lastUsedAt
       result = await txn.update(
         'accounts',
         {
@@ -168,8 +181,31 @@ class AccountDatabase {
         where: 'id = ?',
         whereArgs: [id],
       );
+      if (result > 0) {
+        await txn.update(
+          'accounts',
+          {'isActive': 0},
+          where: 'isActive = ? AND id != ?',
+          whereArgs: [1, id],
+        );
+      }
     });
     return result;
+  }
+
+  Future<void> updateSiteLabel(int id, String? label) async {
+    final db = await database;
+    await db.update(
+      'accounts',
+      {'siteLabel': label},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> clearActiveAccount() async {
+    final db = await database;
+    await db.update('accounts', {'isActive': 0}, where: 'isActive = 1');
   }
 
   Future<void> close() async {

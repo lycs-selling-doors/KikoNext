@@ -9,6 +9,7 @@ import 'download_service.dart';
 import 'log_service.dart';
 import '../models/download_task.dart';
 import '../utils/encoding_utils.dart';
+import '../utils/server_utils.dart';
 
 class CacheService {
   static final _log = LogService.instance;
@@ -129,12 +130,22 @@ class CacheService {
   static const Duration autoCleanCheckInterval = Duration(minutes: 5);
   static const String lastCleanCheckTimeKey = 'last_clean_check_time';
 
+  static String? _activeServerHost;
+
+  static void setActiveServerHost(String? host) {
+    _activeServerHost = host;
+  }
+
+  static String _workCacheNamespace(String? host) =>
+      ServerUtils.cacheNamespaceForHost(host ?? _activeServerHost);
+
   // 缓存作品详情
-  static Future<void> cacheWorkDetail(
-      int workId, Map<String, dynamic> workData) async {
+  static Future<void> cacheWorkDetail(int workId, Map<String, dynamic> workData,
+      {String? host}) async {
+    final suffix = '${_workCacheNamespace(host)}_$workId';
+    final cacheKey = 'work_detail_$suffix';
+    final cacheTimeKey = 'work_detail_time_$suffix';
     final prefs = await StorageService.getPrefs();
-    final cacheKey = 'work_detail_$workId';
-    final cacheTimeKey = 'work_detail_time_$workId';
 
     // 使用 JSON 编码保存完整数据
     await prefs.setString(cacheKey, jsonEncode(workData));
@@ -142,10 +153,14 @@ class CacheService {
   }
 
   // 获取缓存的作品详情
-  static Future<Map<String, dynamic>?> getCachedWorkDetail(int workId) async {
+  static Future<Map<String, dynamic>?> getCachedWorkDetail(
+    int workId, {
+    String? host,
+  }) async {
+    final suffix = '${_workCacheNamespace(host)}_$workId';
+    final cacheKey = 'work_detail_$suffix';
+    final cacheTimeKey = 'work_detail_time_$suffix';
     final prefs = await StorageService.getPrefs();
-    final cacheKey = 'work_detail_$workId';
-    final cacheTimeKey = 'work_detail_time_$workId';
 
     final cachedData = prefs.getString(cacheKey);
     final cacheTime = prefs.getInt(cacheTimeKey);
@@ -176,31 +191,50 @@ class CacheService {
   }
 
   // 清除指定作品的详情缓存（用于收藏状态更新后强制刷新）
-  static Future<void> invalidateWorkDetailCache(int workId) async {
+  static Future<void> invalidateWorkDetailCache(int workId,
+      {String? host}) async {
+    final suffix = '${_workCacheNamespace(host)}_$workId';
+    final cacheKey = 'work_detail_$suffix';
+    final cacheTimeKey = 'work_detail_time_$suffix';
     final prefs = await StorageService.getPrefs();
-    final cacheKey = 'work_detail_$workId';
-    final cacheTimeKey = 'work_detail_time_$workId';
 
     await prefs.remove(cacheKey);
     await prefs.remove(cacheTimeKey);
     _log.captureOutput('[Cache] 已清除作品详情缓存: $workId');
   }
 
-  // 缓存作品文件列表
-  static Future<void> cacheWorkTracks(int workId, String tracksJson) async {
+  static Future<void> clearWorkDetailCache({String? host}) async {
+    final namespace = _workCacheNamespace(host);
     final prefs = await StorageService.getPrefs();
-    final cacheKey = 'work_tracks_$workId';
-    final cacheTimeKey = 'work_tracks_time_$workId';
+    for (final key in prefs.getKeys()) {
+      if (key.startsWith('work_detail_${namespace}_') ||
+          key.startsWith('work_detail_time_${namespace}_')) {
+        await prefs.remove(key);
+      }
+    }
+  }
+
+  // 缓存作品文件列表
+  static Future<void> cacheWorkTracks(
+    int workId,
+    String tracksJson, {
+    String? host,
+  }) async {
+    final suffix = '${_workCacheNamespace(host)}_$workId';
+    final cacheKey = 'work_tracks_$suffix';
+    final cacheTimeKey = 'work_tracks_time_$suffix';
+    final prefs = await StorageService.getPrefs();
 
     await prefs.setString(cacheKey, tracksJson);
     await prefs.setInt(cacheTimeKey, DateTime.now().millisecondsSinceEpoch);
   }
 
   // 获取缓存的作品文件列表
-  static Future<String?> getCachedWorkTracks(int workId) async {
+  static Future<String?> getCachedWorkTracks(int workId, {String? host}) async {
+    final suffix = '${_workCacheNamespace(host)}_$workId';
+    final cacheKey = 'work_tracks_$suffix';
+    final cacheTimeKey = 'work_tracks_time_$suffix';
     final prefs = await StorageService.getPrefs();
-    final cacheKey = 'work_tracks_$workId';
-    final cacheTimeKey = 'work_tracks_time_$workId';
 
     final cachedData = prefs.getString(cacheKey);
     final cacheTime = prefs.getInt(cacheTimeKey);

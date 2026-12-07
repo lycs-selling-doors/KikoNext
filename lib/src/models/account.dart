@@ -1,12 +1,33 @@
 import 'package:equatable/equatable.dart';
 
+enum AccountAuthMode {
+  credentials('credentials'),
+  guest('guest'),
+  noAuth('no_auth');
+
+  const AccountAuthMode(this.storageValue);
+
+  final String storageValue;
+
+  static AccountAuthMode fromStorageValue(Object? value) =>
+      values.firstWhere((mode) => mode.storageValue == value,
+          orElse: () => credentials);
+
+  static AccountAuthMode forCredentials(String username, String password) =>
+      username == 'guest' && password == 'guest' ? guest : credentials;
+}
+
 class Account extends Equatable {
+  static const _unchanged = Object();
+
   final int? id;
   final String username;
   final String password;
   final String host;
   final bool isActive;
   final String? serverCookie;
+  final AccountAuthMode authMode;
+  final String? siteLabel;
   final DateTime? createdAt;
   final DateTime? lastUsedAt;
 
@@ -17,6 +38,8 @@ class Account extends Equatable {
     required this.host,
     this.isActive = false,
     this.serverCookie,
+    this.authMode = AccountAuthMode.credentials,
+    this.siteLabel,
     this.createdAt,
     this.lastUsedAt,
   });
@@ -29,6 +52,8 @@ class Account extends Equatable {
       host: map['host'] as String,
       isActive: (map['isActive'] as int) == 1,
       serverCookie: map['serverCookie'] as String?,
+      authMode: AccountAuthMode.fromStorageValue(map['authMode']),
+      siteLabel: map['siteLabel'] as String?,
       createdAt: map['createdAt'] != null
           ? DateTime.parse(map['createdAt'] as String)
           : null,
@@ -46,6 +71,8 @@ class Account extends Equatable {
       'host': host,
       'isActive': isActive ? 1 : 0,
       'serverCookie': serverCookie,
+      'authMode': authMode.storageValue,
+      'siteLabel': siteLabel,
       'createdAt': createdAt?.toIso8601String(),
       'lastUsedAt': lastUsedAt?.toIso8601String(),
     };
@@ -58,6 +85,8 @@ class Account extends Equatable {
     String? host,
     bool? isActive,
     String? serverCookie,
+    AccountAuthMode? authMode,
+    Object? siteLabel = _unchanged,
     DateTime? createdAt,
     DateTime? lastUsedAt,
   }) {
@@ -68,6 +97,10 @@ class Account extends Equatable {
       host: host ?? this.host,
       isActive: isActive ?? this.isActive,
       serverCookie: serverCookie ?? this.serverCookie,
+      authMode: authMode ?? this.authMode,
+      siteLabel: identical(siteLabel, _unchanged)
+          ? this.siteLabel
+          : siteLabel as String?,
       createdAt: createdAt ?? this.createdAt,
       lastUsedAt: lastUsedAt ?? this.lastUsedAt,
     );
@@ -81,11 +114,13 @@ class Account extends Equatable {
         host,
         isActive,
         serverCookie,
+        authMode,
+        siteLabel,
         createdAt,
         lastUsedAt,
       ];
 
   @override
   String toString() =>
-      'Account(id: $id, username: $username, host: $host, isActive: $isActive, serverCookie: $serverCookie)';
+      'Account(id: $id, username: $username, host: $host, isActive: $isActive, authMode: $authMode, siteLabel: $siteLabel)';
 }

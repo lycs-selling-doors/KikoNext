@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../utils/kiko_next_palette.dart';
 
-/// Original KikoNext geometric emblem: asymmetric 3-bar acoustic waveform prism.
+/// Original KikoNext geometric emblem: folded sound ribbon mark with waveform fallback.
 class KikoNextLogoMark extends StatelessWidget {
   const KikoNextLogoMark({
     super.key,
@@ -25,12 +25,20 @@ class KikoNextLogoMark extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: CustomPaint(
-          size: Size(size * 0.62, size * 0.62),
-          painter: _AcousticPrismPainter(
-            accent: p.accent,
-            teal: p.green,
-            neutral: p.text,
+        child: Padding(
+          padding: EdgeInsets.all(size * 0.14),
+          child: Image.asset(
+            'assets/icons/app_icon_login.png',
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => CustomPaint(
+              size: Size(size * 0.62, size * 0.62),
+              painter: _AcousticPrismPainter(
+                accent: p.accent,
+                teal: p.green,
+                neutral: p.text,
+              ),
+            ),
           ),
         ),
       ),

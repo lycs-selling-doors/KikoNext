@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/app_localizations.dart';
 import '../models/llm_api_protocol.dart';
 import '../providers/settings_provider.dart';
+import '../services/llm_translator.dart';
 import '../services/translation_service.dart';
 import '../widgets/settings_section.dart';
 
@@ -23,6 +24,8 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   late LLMSettingsNotifier _settingsNotifier;
   late LLMApiProtocol _apiProtocol;
   late double _concurrency;
+  late LLMThinkingEffort _thinkingEffort;
+  bool _fetchingModels = false;
   Timer? _saveTimer;
   Future<void>? _saveFuture;
   LLMSettings? _pendingSettings;
@@ -35,6 +38,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   static const _modelField = 'model';
   static const _promptField = 'prompt';
   static const _protocolField = 'protocol';
+  static const _thinkingEffortField = 'thinkingEffort';
   static const _concurrencyField = 'concurrency';
 
   @override
@@ -47,6 +51,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
     _promptController = TextEditingController(text: settings.prompt);
     _settingsNotifier = ref.read(llmSettingsProvider.notifier);
     _apiProtocol = settings.apiProtocol;
+    _thinkingEffort = settings.thinkingEffort;
     _concurrency = settings.concurrency.toDouble();
 
     _apiUrlController.addListener(() => _handleTextChanged(_apiUrlField));
@@ -57,6 +62,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
     ref.listenManual<LLMSettings>(llmSettingsProvider, (previous, next) {
       if (!mounted) return;
       if (_hasLocalChanges) {
+        if (_saveFuture == null) setState(() => _applySettings(next));
         if (_settingsNotifier.isLoaded && _saveFuture == null) {
           _scheduleSave();
         }
@@ -104,6 +110,9 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
     if (!_dirtyFields.contains(_protocolField)) {
       _apiProtocol = settings.apiProtocol;
     }
+    if (!_dirtyFields.contains(_thinkingEffortField)) {
+      _thinkingEffort = settings.thinkingEffort;
+    }
     if (!_dirtyFields.contains(_concurrencyField)) {
       _concurrency = settings.concurrency.toDouble();
     }
@@ -137,13 +146,14 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
           ? ''
           : prompt,
       concurrency: _concurrency.toInt(),
+      thinkingEffort: _thinkingEffort,
     );
   }
 
   void _queueSettingsForSave() {
     _saveTimer?.cancel();
     _pendingSettings = _buildSettings();
-    _saveFuture ??= _drainSaveQueue();
+    _saveFuture ??= Future<void>.microtask(_drainSaveQueue);
   }
 
   Future<void> _drainSaveQueue() async {
@@ -153,8 +163,10 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
       await _settingsNotifier.updateSettings(settings);
     }
     _saveFuture = null;
-    _hasLocalChanges = false;
-    _dirtyFields.clear();
+    if (_saveTimer?.isActive != true) {
+      _hasLocalChanges = false;
+      _dirtyFields.clear();
+    }
   }
 
   Future<void> _fillDefaultPrompt() async {
@@ -171,6 +183,74 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
         .getDefaultLLMPromptForCurrentLocale();
     if (!mounted) return;
     _promptController.text = prompt;
+  }
+
+  Future<void> _fetchModels() async {
+    if (_fetchingModels) return;
+    setState(() => _fetchingModels = true);
+    List<String> models;
+    try {
+      models = await LLMTranslator().fetchAvailableModels(
+        protocol: _apiProtocol,
+        baseUrl: _apiUrlController.text.trim(),
+        apiKey: _apiKeyController.text.trim(),
+      );
+      if (models.isEmpty) throw StateError('Empty model list');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能拉取模型，请检查 API 地址、密钥和模型列表权限。')),
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _fetchingModels = false);
+    }
+    if (!mounted) return;
+    var query = '';
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final filtered = models
+              .where((model) => model.toLowerCase().contains(query))
+              .toList();
+          return AlertDialog(
+            title: const Text('选择模型'),
+            content: SizedBox(
+              width: 440,
+              height: 340,
+              child: Column(
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      labelText: '搜索模型 ID',
+                    ),
+                    onChanged: (value) => setDialogState(
+                      () => query = value.trim().toLowerCase(),
+                    ),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(child: Text('没有匹配的模型'))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) => ListTile(
+                              title: Text(filtered[index]),
+                              onTap: () =>
+                                  Navigator.pop(context, filtered[index]),
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted && selected != null) _modelController.text = selected;
   }
 
   String _protocolLabel(BuildContext context, LLMApiProtocol protocol) {
@@ -262,19 +342,60 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 16),
-                    TextFormField(
-                      controller: _modelController,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      decoration: InputDecoration(
-                        labelText: S.of(context).modelName,
-                        hintText: 'gpt-3.5-turbo',
-                        border: const OutlineInputBorder(),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _modelController,
+                            autovalidateMode:
+                                AutovalidateMode.onUserInteraction,
+                            decoration: InputDecoration(
+                              labelText: S.of(context).modelName,
+                              hintText: 'gpt-3.5-turbo',
+                              border: const OutlineInputBorder(),
+                            ),
+                            validator: (value) {
+                              if (value == null || value.isEmpty) {
+                                return S.of(context).pleaseEnterModelName;
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: _fetchingModels ? null : _fetchModels,
+                          child: _fetchingModels
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('拉取模型'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<LLMThinkingEffort>(
+                      key: ValueKey(_thinkingEffort),
+                      initialValue: _thinkingEffort,
+                      decoration: const InputDecoration(
+                        labelText: '思考强度',
+                        border: OutlineInputBorder(),
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return S.of(context).pleaseEnterModelName;
-                        }
-                        return null;
+                      items: [
+                        for (final effort in LLMThinkingEffort.values)
+                          DropdownMenuItem(
+                            value: effort,
+                            child: Text(effort.label),
+                          ),
+                      ],
+                      onChanged: (effort) {
+                        if (effort == null || effort == _thinkingEffort) return;
+                        setState(() => _thinkingEffort = effort);
+                        _dirtyFields.add(_thinkingEffortField);
+                        _scheduleSave();
                       },
                     ),
                     const SizedBox(height: 16),

@@ -1,4 +1,6 @@
+import 'dart:math';
 import 'dart:ui';
+
 import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/llm_api_protocol.dart';
@@ -54,18 +56,18 @@ class LLMTranslator {
         return 'Error: API Key is missing. Please configure LLM settings.';
       }
 
-      final response = await _dio.post(
-        apiUrl,
-        options: Options(
-          headers: buildHeaders(protocol: apiProtocol, apiKey: apiKey),
-          responseType: ResponseType.json,
+      final response = await postWithThinkingFallback(
+        dio: _dio,
+        endpoint: apiUrl,
+        headers: buildHeaders(protocol: apiProtocol, apiKey: apiKey),
+        protocol: apiProtocol,
+        model: model,
+        prompt: prompt,
+        text: text,
+        thinkingEffort: LLMThinkingEffort.fromPreference(
+          prefs.getString(LLMSettingsNotifier.thinkingEffortPreferenceKey),
         ),
-        data: buildRequestData(
-          protocol: apiProtocol,
-          model: model,
-          prompt: prompt,
-          text: text,
-        ),
+        options: Options(responseType: ResponseType.json),
       );
 
       if (response.statusCode == 200) {
@@ -88,12 +90,103 @@ class LLMTranslator {
     }
   }
 
+  Future<List<String>> fetchAvailableModels({
+    required LLMApiProtocol protocol,
+    required String baseUrl,
+    required String apiKey,
+  }) async {
+    final response = await _dio.get(
+      protocol.resolveModelsEndpoint(baseUrl),
+      options: Options(
+        headers: buildHeaders(protocol: protocol, apiKey: apiKey.trim()),
+        receiveTimeout: const Duration(seconds: 20),
+        sendTimeout: const Duration(seconds: 15),
+      ),
+    );
+    final data = response.data;
+    if (data is! Map) return [];
+
+    final ids = <String>{};
+    final entries = data['data'];
+    if (entries is List) {
+      for (final item in entries) {
+        final id = item is Map ? item['id'] : null;
+        if (id is String && id.trim().isNotEmpty) ids.add(id.trim());
+      }
+    }
+    final models = data['models'];
+    if (ids.isEmpty && models is List) {
+      for (final item in models) {
+        if (item is! Map) continue;
+        for (final field in ['id', 'name']) {
+          final value = item[field];
+          if (value is! String) continue;
+          final id = value.trim().replaceFirst(RegExp(r'^models/'), '').trim();
+          if (id.isEmpty) continue;
+          ids.add(id);
+          break;
+        }
+      }
+    }
+    return ids.toList()..sort();
+  }
+
+  static Future<Response<dynamic>> postWithThinkingFallback({
+    required Dio dio,
+    required String endpoint,
+    required Map<String, String> headers,
+    required LLMApiProtocol protocol,
+    required String model,
+    required String prompt,
+    required String text,
+    required LLMThinkingEffort thinkingEffort,
+    Options? options,
+    int? maxTokens,
+  }) async {
+    final requestOptions = (options ?? Options()).copyWith(
+      headers: {...?options?.headers, ...headers},
+    );
+
+    Future<Response<dynamic>> post(LLMThinkingEffort effort) {
+      return dio.post(
+        endpoint,
+        options: requestOptions,
+        data: buildRequestData(
+          protocol: protocol,
+          model: model,
+          prompt: prompt,
+          text: text,
+          thinkingEffort: effort,
+          maxTokens: maxTokens,
+        ),
+      );
+    }
+
+    try {
+      return await post(thinkingEffort);
+    } on DioException catch (error) {
+      if (error.response?.statusCode != 400 ||
+          thinkingEffort == LLMThinkingEffort.auto) {
+        rethrow;
+      }
+      return post(LLMThinkingEffort.auto);
+    }
+  }
+
   static Map<String, dynamic> buildRequestData({
     required LLMApiProtocol protocol,
     required String model,
     required String prompt,
     required String text,
+    LLMThinkingEffort thinkingEffort = LLMThinkingEffort.auto,
+    int? maxTokens,
   }) {
+    final budget = switch (thinkingEffort) {
+      LLMThinkingEffort.low => 1024,
+      LLMThinkingEffort.medium => 4096,
+      LLMThinkingEffort.high => 10000,
+      LLMThinkingEffort.auto || LLMThinkingEffort.none => null,
+    };
     switch (protocol) {
       case LLMApiProtocol.chatCompletions:
         return {
@@ -102,19 +195,33 @@ class LLMTranslator {
             {'role': 'system', 'content': prompt},
             {'role': 'user', 'content': text},
           ],
-          'temperature': 0.3,
+          if (budget == null) 'temperature': 0.3,
+          if (thinkingEffort != LLMThinkingEffort.auto)
+            'reasoning_effort': thinkingEffort.preferenceValue,
         };
       case LLMApiProtocol.responses:
-        return {'model': model, 'instructions': prompt, 'input': text};
+        return {
+          'model': model,
+          'instructions': prompt,
+          'input': text,
+          if (thinkingEffort != LLMThinkingEffort.auto)
+            'reasoning': {'effort': thinkingEffort.preferenceValue},
+        };
       case LLMApiProtocol.anthropic:
         return {
           'model': model,
-          'max_tokens': 4096,
+          'max_tokens': budget == null
+              ? maxTokens ?? 4096
+              : max(maxTokens ?? 8192, budget + 4096),
           'system': prompt,
           'messages': [
             {'role': 'user', 'content': text},
           ],
-          'temperature': 0.3,
+          if (budget == null) 'temperature': 0.3,
+          if (budget != null)
+            'thinking': {'type': 'enabled', 'budget_tokens': budget}
+          else if (thinkingEffort == LLMThinkingEffort.none)
+            'thinking': {'type': 'disabled'},
         };
     }
   }
@@ -126,14 +233,14 @@ class LLMTranslator {
     switch (protocol) {
       case LLMApiProtocol.anthropic:
         return {
-          'x-api-key': apiKey,
+          if (apiKey.isNotEmpty) 'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
           'Content-Type': 'application/json',
         };
       case LLMApiProtocol.chatCompletions:
       case LLMApiProtocol.responses:
         return {
-          'Authorization': 'Bearer $apiKey',
+          if (apiKey.isNotEmpty) 'Authorization': 'Bearer $apiKey',
           'Content-Type': 'application/json',
         };
     }

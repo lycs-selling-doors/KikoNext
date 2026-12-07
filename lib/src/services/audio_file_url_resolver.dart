@@ -3,6 +3,7 @@ import 'dart:io';
 import 'download_file_path_service.dart';
 import '../utils/file_tree_utils.dart';
 import '../utils/local_file_url.dart';
+import '../utils/server_utils.dart';
 
 typedef AudioDownloadedPathResolver = Future<String?> Function(
   int workId,
@@ -116,24 +117,20 @@ class AudioFileUrlResolver {
       // iOS rejects a historical local cache file.
     }
 
-    final mediaStreamUrl = FileTreeUtils.property(file, 'mediaStreamUrl');
-    if (mediaStreamUrl != null && mediaStreamUrl.toString().isNotEmpty) {
-      return _withToken(
-        _absoluteMediaUrl(
-          mediaStreamUrl.toString(),
-          host,
-        ),
-        token,
-      );
+    final mediaStreamUrl =
+        FileTreeUtils.property(file, 'mediaStreamUrl')?.toString().trim();
+    if (mediaStreamUrl != null && mediaStreamUrl.isNotEmpty) {
+      return ServerUtils.resolveServerAssetUrl(host, mediaStreamUrl,
+          token: token);
     }
 
-    if (host.isEmpty || fileHash == null) return null;
+    if (host.trim().isEmpty || fileHash == null) return null;
 
-    final normalizedHost =
-        host.startsWith('http://') || host.startsWith('https://')
-            ? host
-            : 'https://$host';
-    return '$normalizedHost/api/media/stream/$fileHash?token=$token';
+    return ServerUtils.resolveServerAssetUrl(
+      host,
+      '/api/media/stream/$fileHash',
+      token: token,
+    );
   }
 
   Future<String?> resolveOffline({
@@ -238,30 +235,8 @@ class AudioFileUrlResolver {
     return null;
   }
 
-  static String _absoluteMediaUrl(String url, String host) {
-    if (!url.startsWith('/')) return url;
-    if (host.isEmpty) return url;
-    return '${normalizeMediaHost(host)}$url';
-  }
-
-  static String _withToken(String url, String token) {
-    if (token.isEmpty || url.contains('token=')) {
-      return url;
-    }
-    return url.contains('?') ? '$url&token=$token' : '$url?token=$token';
-  }
-
-  static String normalizeMediaHost(String host) {
-    if (host.startsWith('http://') || host.startsWith('https://')) {
-      return host;
-    }
-    if (host.contains('localhost') ||
-        host.startsWith('127.0.0.1') ||
-        host.startsWith('192.168.')) {
-      return 'http://$host';
-    }
-    return 'https://$host';
-  }
+  static String normalizeMediaHost(String host) =>
+      ServerUtils.normalizeServerBaseUrl(host);
 
   static Future<bool> _defaultFileExists(String path) {
     return File(path).exists();

@@ -18,7 +18,7 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
         private const val EVENTS = "com.kikonext.app/local_asr_events"
     }
 
-    private data class PendingImport(val file: AsrModelManager.ModelFile, val result: MethodChannel.Result)
+    private data class PendingImport(val modelId: String?, val kind: String?, val result: MethodChannel.Result)
 
     private val asr = AsrEnvironment.get(activity)
     private val methods = MethodChannel(messenger, METHODS)
@@ -35,35 +35,59 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
         try {
             val args = call.arguments as? Map<*, *> ?: emptyMap<String, Any>()
             when (call.method) {
-                "getRuntimeInfo" -> result.success(asr.engine.runtimeInfo())
+                "getRuntimeInfo" -> result.success(asr.runtimeInfo())
                 "getModelStatus" -> result.success(asr.models.status())
                 "startModelDownload" -> result.success(asr.models.start(args))
                 "cancelModelDownload" -> {
                     asr.models.cancel()
                     result.success(true)
                 }
-                "importModelFile" -> pickModel(args, result)
-                "deleteModel" -> {
-                    asr.engine.cancelActiveRequest()
-                    runCommand(result) { asr.engine.deleteModel() }
+                "importModelFile", "importCustomModelFile" -> pickModel(args, result)
+                "importCustomVadModel" -> pickDocument(PendingImport(null, null, result))
+                "resetVadModel" -> runCommand(result) { asr.models.resetVadModel() }
+                "selectModel" -> runCommand(result) {
+                    asr.models.selectModel(modelId(args, required = true)).also { asr.publishRuntime() }
+                }
+                "createCustomModel" -> runCommand(result) {
+                    asr.models.createCustomModel(args["displayName"] as? String, args["format"] as? String,
+                        args["customPrompt"] as? String).toMap()
+                }
+                "deleteModel", "deleteCustomModel" -> {
+                    val custom = call.method == "deleteCustomModel"
+                    val id = modelId(args, required = custom)
+                    if (id == null || id == asr.settings.get().activeModelId()) asr.engine.cancelActiveRequest()
+                    runCommand(result) {
+                        if (id == null || id == asr.settings.get().activeModelId()) asr.unloadRuntime()
+                        val status = if (custom) asr.models.deleteCustomModel(id) else asr.models.deleteModel(id)
+                        asr.publishRuntime()
+                        status
+                    }
                 }
                 "getSettings" -> result.success(asr.settings.get().toMap())
                 "updateSettings" -> {
-                    val settings = asr.settings.update(args)
-                    asr.commands.execute { asr.engine.refreshIdleTimer() }
+                    val settings = asr.models.updateSettings(args)
+                    asr.commands.execute { asr.refreshIdleTimers() }
+                    asr.jobs.refreshNotification()
+                    asr.publishRuntime()
                     result.success(settings.toMap())
                 }
-                "runHardwareSelfTest" -> runCommand(result) { asr.engine.runHardwareSelfTest() }
+                "runHardwareSelfTest" -> runCommand(result) {
+                    val settings = asr.settings.get()
+                    asr.backend(settings).selfTest(settings) {}
+                }
                 "enqueueTranscription" -> result.success(asr.jobs.enqueue(args))
                 "pauseJob" -> result.success(asr.jobs.pause(jobId(args)))
                 "resumeJob" -> result.success(asr.jobs.resume(jobId(args)))
                 "cancelJob" -> result.success(asr.jobs.cancel(jobId(args)))
+                "pauseAllJobs" -> result.success(asr.jobs.pauseAll())
+                "resumeAllJobs" -> result.success(asr.jobs.resumeAll())
+                "cancelPendingJobs" -> result.success(asr.jobs.cancelPending())
                 "getJobs" -> result.success(asr.jobs.get())
                 "clearFinishedJobs" -> result.success(asr.jobs.clearFinished())
                 "unloadRuntime" -> {
                     asr.engine.cancelActiveRequest()
                     runCommand(result) {
-                        asr.engine.unloadRuntime()
+                        asr.unloadRuntime()
                         true
                     }
                 }
@@ -90,20 +114,35 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 val value = command()
                 asr.main.post { result.success(value) }
             } catch (failure: Exception) {
-                val code = if (failure is IllegalStateException) "BUSY" else "ASR_ERROR"
+                val code = when (failure) {
+                    is IllegalStateException -> "BUSY"
+                    is IllegalArgumentException -> "INVALID_ARGUMENT"
+                    else -> "ASR_ERROR"
+                }
                 asr.main.post { result.error(code, failure.message ?: "Local ASR command failed", null) }
             }
         }
     }
 
-    @Suppress("DEPRECATION")
+    private fun modelId(args: Map<*, *>, required: Boolean = false): String? {
+        val value = args["modelId"]
+        if (value == null && !required) return null
+        return (value as? String)?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("Missing or invalid modelId")
+    }
+
     private fun pickModel(args: Map<*, *>, result: MethodChannel.Result) {
-        val file = try {
-            AsrModelManager.kind(args["kind"] as? String)
+        try {
+            val kind = args["kind"] as? String ?: throw IllegalArgumentException("Missing model file kind")
+            val target = asr.models.importTarget(modelId(args), kind)
+            pickDocument(PendingImport(target, kind, result))
         } catch (invalid: IllegalArgumentException) {
             result.error("INVALID_FILE", invalid.message, null)
-            return
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickDocument(pending: PendingImport) {
+        val result = pending.result
         if (pendingImport != null) {
             result.error("INVALID_FILE", "A file picker is already open", null)
             return
@@ -113,7 +152,7 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
             type = "*/*"
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        pendingImport = PendingImport(file, result)
+        pendingImport = pending
         try {
             activity.startActivityForResult(intent, IMPORT_MODEL)
         } catch (_: RuntimeException) {
@@ -134,7 +173,8 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
         } else {
             asr.imports.execute {
                 try {
-                    val status = asr.models.importFile(pending.file, uri)
+                    val status = if (pending.kind == null) asr.models.importCustomVadModel(uri)
+                    else asr.models.importModelFile(pending.modelId, pending.kind, uri)
                     asr.main.post { pending.result.success(status) }
                 } catch (failure: AsrModelManager.ImportError) {
                     asr.main.post { pending.result.error(failure.code, failure.message, null) }

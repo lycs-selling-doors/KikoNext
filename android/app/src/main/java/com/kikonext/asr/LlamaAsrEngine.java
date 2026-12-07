@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-final class LlamaAsrEngine {
+final class LlamaAsrEngine implements AsrInferenceBackend {
     private static final String HOST = "127.0.0.1";
     private static final String NICE = "/system/bin/nice";
     private static final long LOAD_TIMEOUT_NS = TimeUnit.SECONDS.toNanos(75);
@@ -48,28 +48,38 @@ final class LlamaAsrEngine {
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
     record Layers(int offloaded, int total) {}
-    record Recognition(String text, double seconds, boolean clean) {}
     private record Probe(boolean verified, String message) {}
+
+    private record LaunchConfig(String backendMode, AsrModelManager.ModelFiles files,
+                                AsrSettingsStore.EffectiveConfig effective, String affinityMask) {
+        String activeModelId() { return files.entry().id(); }
+        File mainPath() { return files.main(); }
+        File mmprojPath() { return files.mmproj(); }
+
+        String prompt() {
+            String custom = files.entry().customPrompt();
+            return custom == null || custom.isBlank() ? "Transcribe the audio." : custom;
+        }
+    }
 
     private static final class Session {
         final Process process;
-        final String url, key, backend, backendMode, performancePreset;
+        final String url, key, backend;
+        final LaunchConfig launch;
         volatile Layers layers = new Layers(0, 0);
         volatile boolean ready;
         long loadMs;
 
-        Session(Process process, int port, String key, String backend, AsrSettingsStore.Settings settings) {
+        Session(Process process, int port, String key, String backend, LaunchConfig launch) {
             this.process = process;
             url = "http://" + HOST + ":" + port;
             this.key = key;
             this.backend = backend;
-            backendMode = settings.backendMode();
-            performancePreset = settings.performancePreset();
+            this.launch = launch;
         }
 
-        boolean usable(AsrSettingsStore.Settings settings) {
-            return ready && process.isAlive() && backendMode.equals(settings.backendMode())
-                    && performancePreset.equals(settings.performancePreset());
+        boolean usable(LaunchConfig config) {
+            return ready && process.isAlive() && launch.equals(config);
         }
     }
 
@@ -87,6 +97,7 @@ final class LlamaAsrEngine {
     private volatile Session session;
     private volatile Probe probe;
     private volatile boolean vadModelReady;
+    private volatile CpuTopology.Snapshot topology = new CpuTopology.Snapshot(List.of(), false);
     private ScheduledFuture<?> idleTask;
     private long idleGeneration;
 
@@ -103,6 +114,7 @@ final class LlamaAsrEngine {
     }
 
     void verifyVadAsset() {
+        topology = CpuTopology.detect();
         try (var in = context.getAssets().open(V3CrnnVad.ASSET)) {
             vadModelReady = V3CrnnVad.SHA256.equals(AsrModelManager.sha256(in, () -> {}));
             if (!vadModelReady) log.add("ERROR", "VAD", "Bundled model checksum mismatch");
@@ -112,7 +124,7 @@ final class LlamaAsrEngine {
         publish();
     }
 
-    Map<String, Object> runtimeInfo() {
+    @Override public Map<String, Object> runtimeInfo() {
         Session current = session;
         Probe verification = probe;
         boolean loaded = current != null && current.ready && current.process.isAlive();
@@ -124,14 +136,16 @@ final class LlamaAsrEngine {
         map.put("vadModelSha256", V3CrnnVad.SHA256);
         map.put("supportedBackends", BuildConfig.CPU_ONLY ? List.of("CPU") : List.of("auto", "HTP0", "CPU"));
         map.put("activeBackend", loaded ? current.backend : null);
-        map.put("activeModelId", AsrModelManager.MODEL_ID);
+        map.put("activeModelId", loaded ? current.launch.activeModelId() : settings.get().activeModelId());
+        map.put("cpuTopology", topology.toMap());
+        map.put("activeAffinityMask", loaded ? current.launch.affinityMask() : null);
         map.put("modelLoaded", loaded);
         map.put("htpVerified", verification.verified());
         map.put("htpProbeMessage", verification.message());
         return map;
     }
 
-    synchronized String ensureLoaded(AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
+    @Override public synchronized String ensureLoaded(AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
         stopIdleTimer();
         try {
             return load(configuration, checkpoint).backend;
@@ -142,24 +156,35 @@ final class LlamaAsrEngine {
 
     private Session load(AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
         checkpoint.run();
-        if (session != null && session.usable(configuration)) return session;
+        LaunchConfig launch;
+        try {
+            var files = models.files(configuration.activeModelId());
+            if (!"gguf".equals(files.entry().format())) throw new IOException("Select a GGUF ASR model");
+            topology = CpuTopology.detect();
+            var effective = configuration.resolveEffectiveConfig(topology);
+            launch = new LaunchConfig(configuration.backendMode(), files, effective,
+                    topology.tasksetAvailable() ? effective.affinityMaskHex() : null);
+        } catch (IOException failure) {
+            closeSession();
+            throw failure;
+        }
+        if (session != null && session.usable(launch)) return session;
         closeSession();
-        if (!models.installed()) throw new IOException("Install both pinned ASR model files first");
         if (BuildConfig.CPU_ONLY || "CPU".equals(configuration.backendMode())) {
-            return start("CPU", configuration, checkpoint);
+            return start("CPU", launch, checkpoint);
         }
         try {
-            return start("HTP0", configuration, checkpoint);
+            return start("HTP0", launch, checkpoint);
         } catch (IOException ex) {
             checkpoint.run();
             markHtp(false, ex.getMessage());
             if (!"auto".equals(configuration.backendMode())) throw ex;
             log.add("WARN", "llama-server", "HTP0 unavailable, trying CPU");
-            return start("CPU", configuration, checkpoint);
+            return start("CPU", launch, checkpoint);
         }
     }
 
-    private Session start(String backend, AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
+    private Session start(String backend, LaunchConfig launch, Runnable checkpoint) throws IOException {
         long startedNs = System.nanoTime();
         var nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
         var executable = new File(nativeDir, "libllama_asr_cli.so");
@@ -173,20 +198,22 @@ final class LlamaAsrEngine {
             port = socket.getLocalPort();
         }
         String key = UUID.randomUUID().toString();
-        var preset = configuration.preset();
+        var effective = launch.effective();
         var command = new ArrayList<String>();
-        if (preset.nice() != 0) {
-            if (new File(NICE).canExecute()) command.addAll(List.of(NICE, "-n", Integer.toString(preset.nice())));
+        if (launch.affinityMask() != null) command.addAll(List.of(CpuTopology.TASKSET, launch.affinityMask()));
+        if (effective.nice() != 0) {
+            if (new File(NICE).canExecute()) command.addAll(List.of(NICE, "-n", Integer.toString(effective.nice())));
             else log.add("WARN", "llama-server", "Android nice is unavailable");
         }
         // b12470 rejects explicit CPU device names. "none" disables accelerator offload.
         command.addAll(List.of(executable.getAbsolutePath(), "--host", HOST, "--port", Integer.toString(port),
-                "--api-key", key, "-m", models.path(AsrModelManager.MAIN).getAbsolutePath(),
-                "--mmproj", models.path(AsrModelManager.MMPROJ).getAbsolutePath(),
+                "--api-key", key, "-m", launch.mainPath().getAbsolutePath(),
+                "--mmproj", launch.mmprojPath().getAbsolutePath(),
                 "--device", cpu ? "none" : "HTP0", "-ngl", cpu ? "0" : "99", "--no-mmproj-offload",
-                "-t", Integer.toString(preset.threads()), "--threads-batch", Integer.toString(preset.threads()),
-                "-b", "512", "--ubatch-size", Integer.toString(preset.ubatch()), "--cache-ram", "0",
-                "-c", "2048", "-n", "256", "--parallel", "1", "-lv", "4"));
+                "-t", Integer.toString(effective.threads()), "--threads-batch", Integer.toString(effective.threads()),
+                "-b", Integer.toString(effective.batchSize()), "--ubatch-size", Integer.toString(effective.ubatchSize()),
+                "--cache-ram", "0", "-c", Integer.toString(effective.contextSize()), "-n",
+                Integer.toString(effective.maxTokens()), "--parallel", "1", "-lv", "4"));
         var builder = new ProcessBuilder(command).directory(nativeDir).redirectErrorStream(true);
         builder.environment().put("LD_LIBRARY_PATH", nativeDir.getAbsolutePath() + ":/system/lib64:/vendor/lib64");
         if (htp != null) builder.environment().put("ADSP_LIBRARY_PATH", htp.toString());
@@ -199,7 +226,7 @@ final class LlamaAsrEngine {
             // ProcessBuilder exceptions can include command arguments.
             throw new IOException("Could not start the " + backend + " runtime");
         }
-        var current = new Session(process, port, key, backend, configuration);
+        var current = new Session(process, port, key, backend, launch);
         session = current;
         var reader = new Thread(() -> readLogs(current), "kikonext-llama-log");
         reader.setDaemon(true);
@@ -281,7 +308,7 @@ final class LlamaAsrEngine {
         }
     }
 
-    synchronized Recognition transcribe(byte[] pcm, AsrSettingsStore.Settings configuration, Runnable checkpoint,
+    @Override public synchronized Recognition transcribe(byte[] pcm, AsrSettingsStore.Settings configuration, Runnable checkpoint,
                                         AtomicReference<Call> request, Consumer<String> backend) throws Exception {
         stopIdleTimer();
         try {
@@ -297,12 +324,12 @@ final class LlamaAsrEngine {
             throws Exception {
         String audio = Base64.getEncoder().encodeToString(wave(pcm));
         var content = new JSONArray()
-                .put(new JSONObject().put("type", "text").put("text", "Transcribe the audio."))
+                .put(new JSONObject().put("type", "text").put("text", current.launch.prompt()))
                 .put(new JSONObject().put("type", "input_audio").put("input_audio",
                         new JSONObject().put("data", audio).put("format", "wav")));
         var payload = new JSONObject().put("messages", new JSONArray()
                 .put(new JSONObject().put("role", "user").put("content", content)))
-                .put("temperature", 0).put("max_tokens", 200).put("stream", true);
+                .put("temperature", 0).put("max_tokens", current.launch.effective().maxTokens()).put("stream", true);
         var request = new Request.Builder().url(current.url + "/v1/chat/completions").header("Authorization", "Bearer " + current.key)
                 .post(RequestBody.create(payload.toString(), JSON)).build();
         Call call = localhost.newCall(request);
@@ -368,25 +395,26 @@ final class LlamaAsrEngine {
                 .putShort((short) 2).putShort((short) 16).putInt(0x61746164).putInt(pcm.length).put(pcm).array();
     }
 
-    synchronized Map<String, Object> runHardwareSelfTest() {
+    @Override public synchronized Map<String, Object> selfTest(AsrSettingsStore.Settings configuration, Runnable checkpoint) {
         stopIdleTimer();
         Session current = null;
         try {
-            var configuration = settings.get();
-            current = load(configuration, () -> {});
+            current = load(configuration, checkpoint);
             byte[] tone = new byte[StereoAudioDecoder.RATE * 4];
             var signal = ByteBuffer.wrap(tone).order(ByteOrder.LITTLE_ENDIAN);
             for (int i = 0; i < StereoAudioDecoder.RATE * 2; i++) {
                 signal.putShort((short) (128 * Math.sin(2 * Math.PI * 440 * i / StereoAudioDecoder.RATE)));
             }
             try {
-                recognize(current, tone, () -> {}, new AtomicReference<>());
+                recognize(current, tone, checkpoint, new AtomicReference<>());
             } catch (Exception failure) {
                 if (!"HTP0".equals(current.backend) || !"auto".equals(configuration.backendMode())) throw failure;
+                checkpoint.run();
                 markHtp(false, "HTP0 failed the inference self-test");
+                var launch = current.launch;
                 closeSession();
-                current = start("CPU", configuration, () -> {});
-                recognize(current, tone, () -> {}, new AtomicReference<>());
+                current = start("CPU", launch, checkpoint);
+                recognize(current, tone, checkpoint, new AtomicReference<>());
             }
             String message = "CPU".equals(current.backend) ? "CPU inference verified" : offloadMessage(current.layers);
             return selfTestResult(true, current, message);
@@ -430,14 +458,9 @@ final class LlamaAsrEngine {
         return current != null && (!current.process.isAlive() || failure instanceof java.io.InterruptedIOException);
     }
 
-    synchronized void unloadRuntime() {
+    @Override public synchronized void unload() {
         stopIdleTimer();
         closeSession();
-    }
-
-    synchronized Map<String, Object> deleteModel() throws IOException, InterruptedException {
-        unloadRuntime();
-        return models.delete();
     }
 
     private void closeSession() {
@@ -474,7 +497,7 @@ final class LlamaAsrEngine {
         long generation = idleGeneration;
         idleTask = timer.schedule(() -> {
             synchronized (LlamaAsrEngine.this) {
-                if (generation == idleGeneration) unloadRuntime();
+                if (generation == idleGeneration) unload();
             }
         }, minutes, TimeUnit.MINUTES);
     }

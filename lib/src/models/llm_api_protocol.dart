@@ -48,11 +48,35 @@ enum LLMApiProtocol {
     return '${baseUrlFrom(baseUrl)}$endpointSuffix';
   }
 
+  String resolveModelsEndpoint(String baseUrl) {
+    return '${baseUrlFrom(baseUrl)}/models';
+  }
+
   static String _withoutTrailingSlash(String value) {
     var result = value;
     while (result.endsWith('/')) {
       result = result.substring(0, result.length - 1);
     }
     return result;
+  }
+}
+
+enum LLMThinkingEffort {
+  auto('auto', '自动（默认）'),
+  none('none', '关闭思考'),
+  low('low', '低强度'),
+  medium('medium', '中强度'),
+  high('high', '高强度');
+
+  const LLMThinkingEffort(this.preferenceValue, this.label);
+
+  final String preferenceValue;
+  final String label;
+
+  static LLMThinkingEffort fromPreference(String? value) {
+    for (final effort in values) {
+      if (effort.preferenceValue == value) return effort;
+    }
+    return auto;
   }
 }

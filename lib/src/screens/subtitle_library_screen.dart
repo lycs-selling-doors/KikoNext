@@ -4,9 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import '../services/subtitle_library_service.dart';
 import '../services/subtitle_library_tree.dart';
+import '../services/work_audio_collector.dart';
+import '../widgets/subtitle_polish_dialog.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/text_preview_screen.dart';
 import '../widgets/subtitle_library_content_view.dart';
@@ -399,10 +402,57 @@ class _SubtitleLibraryScreenState extends ConsumerState<SubtitleLibraryScreen> {
     );
   }
 
+  bool _containsPolishableSubtitle(Map<String, dynamic> node) {
+    if (node['type'] != 'folder') {
+      return WorkAudioCollector.isPolishableSubtitle(
+        node['title']?.toString() ?? '',
+      );
+    }
+    return (node['children'] as List?)?.whereType<Map<String, dynamic>>().any(
+          _containsPolishableSubtitle,
+        ) ??
+        false;
+  }
+
+  Future<void> _polishFolder(String directory, String? title) async {
+    try {
+      final tracks = await SubtitlePolishDialog.loadTracksInDirectory(
+        directory,
+      );
+      if (!mounted) return;
+      final workFolder = RegExp(r'^[rbv]j(\d+)$', caseSensitive: false);
+      var workId = 0;
+      for (final segment in p.split(directory).reversed) {
+        final match = workFolder.firstMatch(segment);
+        if (match != null) {
+          workId = int.parse(match.group(1)!);
+          break;
+        }
+      }
+      await SubtitlePolishDialog.showForWork(
+        context,
+        workId: workId,
+        workTitle: title,
+        preloadedTracks: tracks,
+      );
+    } catch (_) {
+      if (mounted) SnackBarUtil.showError(context, '无法读取该文件夹的字幕。');
+    }
+  }
+
   void _showFileOptions(Map<String, dynamic> item, String path) {
     showBottomSheetMenu(
       context: context,
       children: [
+        if (item['type'] == 'folder' && _containsPolishableSubtitle(item))
+          ListTile(
+            leading: const Icon(Icons.auto_awesome),
+            title: const Text('AI 批量汉化'),
+            onTap: () {
+              Navigator.pop(context);
+              _polishFolder(path, item['title']?.toString());
+            },
+          ),
         if (item['type'] == 'text' &&
             FileIconUtils.isLyricFile(item['title'] ?? ''))
           ListTile(
@@ -448,8 +498,10 @@ class _SubtitleLibraryScreenState extends ConsumerState<SubtitleLibraryScreen> {
         ),
         ListTile(
           leading: const Icon(Icons.delete, color: Colors.red),
-          title: Text(S.of(context).delete,
-              style: const TextStyle(color: Colors.red)),
+          title: Text(
+            S.of(context).delete,
+            style: const TextStyle(color: Colors.red),
+          ),
           onTap: () {
             Navigator.pop(context);
             _deleteItem(item);

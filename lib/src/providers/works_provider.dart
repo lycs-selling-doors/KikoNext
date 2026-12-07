@@ -32,7 +32,7 @@ enum DisplayMode {
 enum LayoutType {
   list, // 列表布局
   smallGrid, // 小网格布局 (3列)
-  bigGrid // 大网格布局 (2列)
+  bigGrid, // 大网格布局 (2列)
 }
 
 enum WorksDurationFilter {
@@ -46,15 +46,15 @@ enum WorksDurationFilter {
   final String label;
 
   bool matches(int? durationSeconds) => switch (this) {
-        all => true,
-        under30m => durationSeconds != null &&
-            durationSeconds > 0 &&
-            durationSeconds < 1800,
-        between30And90m => durationSeconds != null &&
-            durationSeconds >= 1800 &&
-            durationSeconds <= 5400,
-        over90m => durationSeconds != null && durationSeconds > 5400,
-      };
+    all => true,
+    under30m =>
+      durationSeconds != null && durationSeconds > 0 && durationSeconds < 1800,
+    between30And90m =>
+      durationSeconds != null &&
+          durationSeconds >= 1800 &&
+          durationSeconds <= 5400,
+    over90m => durationSeconds != null && durationSeconds > 5400,
+  };
 }
 
 class WorksModeSnapshot extends Equatable {
@@ -72,6 +72,10 @@ class WorksModeSnapshot extends Equatable {
   final bool hasMore;
   final bool isLastPage;
   final int? loadedPageSize;
+  final String serverQuery;
+  final int serverSubtitle;
+  final bool usesLocalFallback;
+  final bool canScanMore;
 
   const WorksModeSnapshot({
     this.works = const [],
@@ -86,6 +90,10 @@ class WorksModeSnapshot extends Equatable {
     this.hasMore = true,
     this.isLastPage = false,
     this.loadedPageSize,
+    this.serverQuery = '',
+    this.serverSubtitle = 0,
+    this.usesLocalFallback = false,
+    this.canScanMore = false,
   });
 
   WorksModeSnapshot copyWith({
@@ -101,6 +109,10 @@ class WorksModeSnapshot extends Equatable {
     bool? hasMore,
     bool? isLastPage,
     int? loadedPageSize,
+    String? serverQuery,
+    int? serverSubtitle,
+    bool? usesLocalFallback,
+    bool? canScanMore,
   }) {
     return WorksModeSnapshot(
       works: works ?? this.works,
@@ -117,24 +129,32 @@ class WorksModeSnapshot extends Equatable {
       hasMore: hasMore ?? this.hasMore,
       isLastPage: isLastPage ?? this.isLastPage,
       loadedPageSize: loadedPageSize ?? this.loadedPageSize,
+      serverQuery: serverQuery ?? this.serverQuery,
+      serverSubtitle: serverSubtitle ?? this.serverSubtitle,
+      usesLocalFallback: usesLocalFallback ?? this.usesLocalFallback,
+      canScanMore: canScanMore ?? this.canScanMore,
     );
   }
 
   @override
   List<Object?> get props => [
-        works,
-        rawWorks,
-        isLoading,
-        isRefreshing,
-        isLoadingMore,
-        error,
-        loadMoreError,
-        currentPage,
-        totalCount,
-        hasMore,
-        isLastPage,
-        loadedPageSize,
-      ];
+    works,
+    rawWorks,
+    isLoading,
+    isRefreshing,
+    isLoadingMore,
+    error,
+    loadMoreError,
+    currentPage,
+    totalCount,
+    hasMore,
+    isLastPage,
+    loadedPageSize,
+    serverQuery,
+    serverSubtitle,
+    usesLocalFallback,
+    canScanMore,
+  ];
 }
 
 // Works state
@@ -149,6 +169,7 @@ class WorksState extends Equatable {
   final AgeRatingLevel? ageFilter;
   final WorksDurationFilter durationFilter;
   final Set<String> selectedQuickTags;
+  final Set<String> excludedTags;
   final bool localSubtitleOnly;
   final int basePageSize; // 用户设置的基础分页大小
   final Map<DisplayMode, WorksModeSnapshot> modeStates;
@@ -158,7 +179,8 @@ class WorksState extends Equatable {
       (localSubtitleOnly ? 1 : 0) +
       (ageFilter != null ? 1 : 0) +
       (durationFilter != WorksDurationFilter.all ? 1 : 0) +
-      selectedQuickTags.length;
+      selectedQuickTags.length +
+      excludedTags.length;
 
   bool get hasActiveFilters => activeFilterCount > 0;
 
@@ -173,11 +195,13 @@ class WorksState extends Equatable {
     this.ageFilter,
     this.durationFilter = WorksDurationFilter.all,
     Set<String> selectedQuickTags = const {},
+    Set<String> excludedTags = const {},
     this.localSubtitleOnly = false,
     this.basePageSize = 40, // 全部模式每页40条
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
-  })  : selectedQuickTags = Set.unmodifiable(selectedQuickTags),
-        modeStates = modeStates ?? _createInitialModeStates();
+  }) : selectedQuickTags = Set.unmodifiable(selectedQuickTags),
+       excludedTags = Set.unmodifiable(excludedTags),
+       modeStates = modeStates ?? _createInitialModeStates();
 
   WorksState copyWith({
     LayoutType? layoutType,
@@ -188,6 +212,7 @@ class WorksState extends Equatable {
     Object? ageFilter = _noValue,
     WorksDurationFilter? durationFilter,
     Set<String>? selectedQuickTags,
+    Set<String>? excludedTags,
     bool? localSubtitleOnly,
     int? basePageSize,
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
@@ -203,6 +228,7 @@ class WorksState extends Equatable {
           : ageFilter as AgeRatingLevel?,
       durationFilter: durationFilter ?? this.durationFilter,
       selectedQuickTags: selectedQuickTags ?? this.selectedQuickTags,
+      excludedTags: excludedTags ?? this.excludedTags,
       localSubtitleOnly: localSubtitleOnly ?? this.localSubtitleOnly,
       basePageSize: basePageSize ?? this.basePageSize,
       modeStates: modeStates ?? this.modeStates,
@@ -223,6 +249,7 @@ class WorksState extends Equatable {
   int get totalCount => _currentModeState.totalCount;
   bool get hasMore => _currentModeState.hasMore;
   bool get isLastPage => _currentModeState.isLastPage;
+  bool get canScanMore => _currentModeState.canScanMore;
 
   static Map<DisplayMode, WorksModeSnapshot> _createInitialModeStates() {
     return {
@@ -232,18 +259,19 @@ class WorksState extends Equatable {
 
   @override
   List<Object?> get props => [
-        layoutType,
-        sortOption,
-        sortDirection,
-        displayMode,
-        subtitleFilter,
-        ageFilter,
-        durationFilter,
-        selectedQuickTags,
-        localSubtitleOnly,
-        basePageSize,
-        modeStates,
-      ];
+    layoutType,
+    sortOption,
+    sortDirection,
+    displayMode,
+    subtitleFilter,
+    ageFilter,
+    durationFilter,
+    selectedQuickTags,
+    excludedTags,
+    localSubtitleOnly,
+    basePageSize,
+    modeStates,
+  ];
 }
 
 // Works notifier
@@ -267,11 +295,13 @@ class WorksNotifier extends StateNotifier<WorksState> {
     int initialPageSize = 40,
     SortOrder initialSortOption = SortOrder.release,
     SortDirection initialSortDirection = SortDirection.desc,
-  }) : super(WorksState(
-          basePageSize: initialPageSize,
-          sortOption: initialSortOption,
-          sortDirection: initialSortDirection,
-        )) {
+  }) : super(
+         WorksState(
+           basePageSize: initialPageSize,
+           sortOption: initialSortOption,
+           sortDirection: initialSortDirection,
+         ),
+       ) {
     _loadLayoutPreference();
   }
 
@@ -291,8 +321,9 @@ class WorksNotifier extends StateNotifier<WorksState> {
     DisplayMode mode,
     WorksModeSnapshot Function(WorksModeSnapshot current) updater,
   ) {
-    final updatedStates =
-        Map<DisplayMode, WorksModeSnapshot>.from(state.modeStates);
+    final updatedStates = Map<DisplayMode, WorksModeSnapshot>.from(
+      state.modeStates,
+    );
     final currentSnapshot = _getModeState(mode);
     updatedStates[mode] = updater(currentSnapshot);
     state = state.copyWith(modeStates: updatedStates);
@@ -307,8 +338,26 @@ class WorksNotifier extends StateNotifier<WorksState> {
   void updatePageSize(int newSize) {
     if (state.basePageSize == newSize) return;
     state = state.copyWith(basePageSize: newSize);
-    loadWorks(targetPage: 1, supersede: true);
+    _invalidateModeCaches(keep: state.displayMode);
+    unawaited(refresh());
   }
+
+  static String _serverQuery(WorksState filters) {
+    final age = switch (filters.ageFilter) {
+      AgeRatingLevel.general => 'general',
+      AgeRatingLevel.r15 => 'r15',
+      AgeRatingLevel.r18 => 'adult',
+      _ => null,
+    };
+    return [
+      for (final tag in filters.selectedQuickTags) '\$tag:$tag\$',
+      for (final tag in filters.excludedTags) '\$-tag:$tag\$',
+      if (age != null) '\$age:$age\$',
+    ].join(' ');
+  }
+
+  static int _serverSubtitle(WorksState filters) =>
+      filters.localSubtitleOnly ? 0 : filters.subtitleFilter;
 
   Future<void> loadWorks({
     bool refresh = false,
@@ -316,151 +365,187 @@ class WorksNotifier extends StateNotifier<WorksState> {
     bool append = false,
     bool supersede = false,
   }) async {
-    final mode = state.displayMode;
-    final modeState = _getModeState(mode);
+    final filters = state;
+    final mode = filters.displayMode;
+    final isAllMode = mode == DisplayMode.all;
+    final initial = _getModeState(mode);
     final requestGate = _requestGates[mode]!;
-    final requestToken = requestGate.begin(supersede: supersede);
+    final requestToken = requestGate.begin(supersede: supersede || refresh);
+    if (requestToken == null) return;
 
-    if (requestToken == null) {
-      _log.captureOutput('[WorksProvider] Already loading, skipping');
-      return;
+    final shouldAppend = append && !refresh;
+    var page = refresh
+        ? 1
+        : targetPage ?? (shouldAppend ? initial.currentPage + 1 : 1);
+    var snapshot = initial;
+    var rawWorks = shouldAppend ? initial.rawWorks : const <Work>[];
+    final initialIds = shouldAppend
+        ? initial.works.map((work) => work.id).toSet()
+        : const <int>{};
+    final pageSize = shouldAppend
+        ? initial.loadedPageSize ?? filters.pageSize
+        : filters.pageSize;
+    final query = isAllMode ? _serverQuery(filters) : '';
+    final subtitle = isAllMode ? _serverSubtitle(filters) : 0;
+    var usesLocalFallback = shouldAppend && initial.usesLocalFallback;
+    final sort = filters.sortOption == SortOrder.nsfw
+        ? 'asc'
+        : filters.sortDirection.value;
+    final order = filters.sortOption.value;
+    var requests = 0;
+    var addedVisible = 0;
+    var loadedPages = 0;
+    final isCustomServer = !_apiService.isOfficialServer;
+
+    Future<Map<String, dynamic>> fetchPage() {
+      requests++;
+      if (mode == DisplayMode.popular) {
+        return _apiService.getPopularWorks(
+          page: page,
+          pageSize: pageSize,
+          subtitle: subtitle,
+        );
+      }
+      if (mode == DisplayMode.recommended) {
+        final recommender = _ref
+            .read(authProvider)
+            .currentUser
+            ?.recommenderUuid;
+        return _apiService.getRecommendedWorks(
+          recommenderUuid:
+              recommender ?? '766cc58d-7f1e-4958-9a93-913400f378dc',
+          page: page,
+          pageSize: pageSize,
+          subtitle: subtitle,
+        );
+      }
+      if (query.isNotEmpty && !usesLocalFallback) {
+        return _apiService.searchWorks(
+          keyword: query,
+          page: page,
+          pageSize: pageSize,
+          order: order,
+          sort: sort,
+          subtitle: subtitle,
+        );
+      }
+      return _apiService.getWorks(
+        page: page,
+        pageSize: pageSize,
+        order: order,
+        sort: sort,
+        subtitle: subtitle,
+      );
     }
 
-    final previousPage = modeState.currentPage;
-    final isAllMode = mode == DisplayMode.all;
-    final page = targetPage ??
-        (isAllMode ? previousPage : (refresh ? 1 : previousPage + 1));
-    final shouldAppend = !isAllMode && page > 1;
+    bool isCurrent() => mounted && requestGate.isCurrent(requestToken);
 
-    _log.captureOutput(
-        '[WorksProvider] Loading works - mode: $mode, page: $page, refresh: $refresh, currentPage: $previousPage, targetPage: $targetPage');
-
-    _updateModeState(
-      mode,
-      (snapshot) => snapshot.copyWith(
-        isLoading: true,
-        isRefreshing: !append,
-        isLoadingMore: append,
-        error: null,
-        loadMoreError: null,
-      ),
+    snapshot = snapshot.copyWith(
+      isLoading: true,
+      isRefreshing: !shouldAppend,
+      isLoadingMore: shouldAppend,
+      canScanMore: false,
+      error: null,
+      loadMoreError: null,
     );
+    _updateModeState(mode, (_) => snapshot);
 
     try {
-      Map<String, dynamic> response;
+      var droppedWorks = false;
+      do {
+        Map<String, dynamic> response;
+        try {
+          response = await fetchPage();
+        } on KikoeruApiException {
+          if (!isCurrent()) return;
+          // Keep server offsets consistent once the first page is committed.
+          if (requests != 1 ||
+              shouldAppend ||
+              query.isEmpty ||
+              !isCustomServer) {
+            rethrow;
+          }
+          usesLocalFallback = true;
+          response = await fetchPage();
+        }
+        if (!isCurrent()) return;
 
-      // Appended pages must keep the same server offsets after a local filter change.
-      final pageSize = shouldAppend
-          ? modeState.loadedPageSize ?? state.pageSize
-          : state.pageSize;
-      final sortOption = state.sortOption;
-      final sortDirection = state.sortDirection;
-
-      // 当字幕筛选开启时，不发送 subtitle 参数给服务器，而是在前端过滤
-      // 这样可以同时显示服务器有字幕 和 本地字幕库有字幕的作品
-      const serverSubtitleParam = 0; // 始终请求所有作品，前端过滤
-
-      if (mode == DisplayMode.popular) {
-        response = await _apiService.getPopularWorks(
-          page: page,
-          pageSize: pageSize,
-          subtitle: serverSubtitleParam,
+        final pageWorks = (response['works'] as List)
+            .map((json) => Work.fromJson(json as Map<String, dynamic>))
+            .toList();
+        final pagination = response['pagination'] as Map?;
+        final count = int.tryParse('${pagination?['totalCount']}');
+        final hasMore =
+            pageWorks.isNotEmpty &&
+            (count != null && count > 0
+                ? page * pageSize < count
+                : pageWorks.length >= pageSize);
+        rawWorks = mergePagedItems(
+          existing: rawWorks,
+          incoming: pageWorks,
+          idOf: (work) => work.id,
         );
-      } else if (mode == DisplayMode.recommended) {
-        final currentUser = _ref.read(authProvider).currentUser;
-        final recommenderUuid = currentUser?.recommenderUuid ??
-            '766cc58d-7f1e-4958-9a93-913400f378dc';
-
-        response = await _apiService.getRecommendedWorks(
-          recommenderUuid: recommenderUuid,
-          page: page,
-          pageSize: pageSize,
-          subtitle: serverSubtitleParam,
+        final blockedItems = _ref.read(blockedItemsProvider);
+        final filteredWorks = _filterWorks(
+          rawWorks,
+          blockedItems,
+          serverQuery: usesLocalFallback ? '' : query,
+          serverSubtitle: subtitle,
         );
-      } else {
-        response = await _apiService.getWorks(
-          page: page,
-          order: sortOption.value,
-          sort: sortOption == SortOrder.nsfw ? 'asc' : sortDirection.value,
-          subtitle: serverSubtitleParam,
-          pageSize: pageSize,
+        addedVisible = filteredWorks
+            .where((work) => !initialIds.contains(work.id))
+            .length;
+        droppedWorks =
+            rawWorks.length != filteredWorks.length ||
+            state.durationFilter != WorksDurationFilter.all ||
+            state.localSubtitleOnly ||
+            state.ageFilter == AgeRatingLevel.unknown ||
+            (isCustomServer && state.ageFilter == AgeRatingLevel.r15);
+        snapshot = snapshot.copyWith(
+          works: filteredWorks,
+          rawWorks: rawWorks,
+          totalCount: count ?? rawWorks.length,
+          currentPage: page,
+          hasMore: hasMore,
+          isLastPage: !hasMore && filteredWorks.isNotEmpty,
+          loadedPageSize: pageSize,
+          serverQuery: query,
+          serverSubtitle: subtitle,
+          usesLocalFallback: usesLocalFallback,
         );
-      }
-
-      final worksData = response['works'] as List<dynamic>?;
-      final pagination = response['pagination'] as Map<String, dynamic>?;
-
-      if (worksData == null) {
-        throw Exception('No works data in response');
-      }
-
-      final works = worksData
-          .map((workJson) => Work.fromJson(workJson as Map<String, dynamic>))
-          .toList();
-
-      if (!requestGate.isCurrent(requestToken)) return;
-
-      final latestModeState = _getModeState(mode);
-      final newRawWorks = mergePagedItems<Work, int>(
-        existing: shouldAppend ? latestModeState.rawWorks : const [],
-        incoming: works,
-        idOf: (work) => work.id,
-        replace: !shouldAppend,
-      );
-
-      final blockedItems = _ref.read(blockedItemsProvider);
-      final filteredWorks = _filterWorks(newRawWorks, blockedItems);
-
-      final totalCount = pagination?['totalCount'] as int? ?? 0;
-      final currentPage = pagination?['currentPage'] as int? ?? page;
-
-      bool hasMore;
-      bool isLastPage = false;
-
-      if (mode == DisplayMode.popular || mode == DisplayMode.recommended) {
-        final currentTotal = filteredWorks.length;
-        hasMore = works.length >= pageSize &&
-            currentTotal < 100 &&
-            currentTotal < totalCount;
-        isLastPage = !hasMore && filteredWorks.isNotEmpty;
-      } else {
-        hasMore = (currentPage * pageSize) < totalCount;
-        isLastPage = !hasMore && filteredWorks.isNotEmpty;
-      }
-
-      _log.captureOutput(
-          '[WorksProvider] Loaded ${filteredWorks.length} works (filtered from ${newRawWorks.length}), total: ${filteredWorks.length}, hasMore: $hasMore, currentPage: $currentPage');
+        loadedPages++;
+        page++;
+      } while ((refresh || shouldAppend || targetPage == null) &&
+          droppedWorks &&
+          addedVisible < 12 &&
+          snapshot.hasMore &&
+          requests < 5);
 
       _updateModeState(
         mode,
-        (snapshot) => snapshot.copyWith(
-          works: filteredWorks,
-          rawWorks: newRawWorks,
+        (_) => snapshot.copyWith(
           isLoading: false,
           isRefreshing: false,
           isLoadingMore: false,
-          currentPage: currentPage,
-          totalCount: totalCount,
-          hasMore: hasMore,
-          isLastPage: isLastPage,
-          loadedPageSize: pageSize,
-          error: null,
-          loadMoreError: null,
+          canScanMore:
+              snapshot.hasMore &&
+              (requests >= 5 && addedVisible < 12 ||
+                  shouldAppend && addedVisible == 0),
         ),
       );
     } catch (e) {
-      if (!requestGate.isCurrent(requestToken)) return;
+      if (!isCurrent()) return;
       _log.captureOutput('Failed to load works: $e');
-
-      final message = '加载失败: ${e.toString()}';
+      final message = '加载失败: $e';
+      final retryMore = shouldAppend || loadedPages > 0;
       _updateModeState(
         mode,
-        (snapshot) => snapshot.copyWith(
+        (_) => snapshot.copyWith(
           isLoading: false,
           isRefreshing: false,
           isLoadingMore: false,
-          error: append ? null : message,
-          loadMoreError: append ? message : null,
+          error: retryMore ? null : message,
+          loadMoreError: retryMore ? message : null,
         ),
       );
     } finally {
@@ -468,46 +553,16 @@ class WorksNotifier extends StateNotifier<WorksState> {
     }
   }
 
-  Future<void> refresh({bool resetPage = false}) async {
-    await loadWorks(
-      targetPage: resetPage ? 1 : state.currentPage,
-      supersede: true,
-    );
-  }
+  Future<void> refresh({bool resetPage = true}) => loadWorks(refresh: true);
 
   Future<void> loadMore() async {
-    final modeState = _getModeState(state.displayMode);
-    if (modeState.isLoading || !modeState.hasMore) return;
-    await loadWorks(
-      targetPage: modeState.currentPage + 1,
-      append: true,
-    );
-  }
-
-  // 跳转到指定页(仅全部模式)
-  Future<void> goToPage(int page) async {
-    if (state.displayMode != DisplayMode.all) return;
-    if (page < 1) return;
-
-    // 检查页码是否超出范围
-    final maxPage = (state.totalCount / state.pageSize).ceil();
-    if (page > maxPage && maxPage > 0) return;
-
-    await loadWorks(targetPage: page);
-  }
-
-  // 下一页(仅全部模式)
-  Future<void> nextPage() async {
-    if (state.displayMode != DisplayMode.all) return;
-    if (!state.hasMore || state.isLoading) return;
-    await loadWorks(targetPage: state.currentPage + 1);
-  }
-
-  // 上一页(仅全部模式)
-  Future<void> previousPage() async {
-    if (state.displayMode != DisplayMode.all) return;
-    if (state.currentPage <= 1 || state.isLoading) return;
-    await loadWorks(targetPage: state.currentPage - 1);
+    final snapshot = _getModeState(state.displayMode);
+    if (snapshot.isLoading || !snapshot.hasMore) return;
+    if (snapshot.loadedPageSize == null) {
+      await loadWorks(refresh: true);
+    } else {
+      await loadWorks(append: true);
+    }
   }
 
   void setSortOption(SortOrder option) => applyFilters(sortOption: option);
@@ -556,7 +611,8 @@ class WorksNotifier extends StateNotifier<WorksState> {
 
     final targetState = _getModeState(mode);
     final shouldLoadInitial =
-        targetState.works.isEmpty && !targetState.isLoading;
+        (targetState.loadedPageSize == null || targetState.error != null) &&
+        !targetState.isLoading;
 
     if (shouldLoadInitial) {
       refresh(resetPage: true);
@@ -593,13 +649,20 @@ class WorksNotifier extends StateNotifier<WorksState> {
     final normalized = tag.trim().toLowerCase();
     if (normalized.isEmpty) return;
     final tags = state.selectedQuickTags.toSet();
-    final wasSelected = tags.any((item) => item.toLowerCase() == normalized);
+    final wasSelected = tags.any(
+      (item) => item.trim().toLowerCase() == normalized,
+    );
     if (wasSelected) {
-      tags.removeWhere((item) => item.toLowerCase() == normalized);
+      tags.removeWhere((item) => item.trim().toLowerCase() == normalized);
     } else {
-      tags.add(tag.trim());
+      tags.add(tag);
     }
-    applyFilters(quickTags: tags);
+    applyFilters(
+      quickTags: tags,
+      excludedTags: state.excludedTags
+          .where((item) => item.trim().toLowerCase() != normalized)
+          .toSet(),
+    );
   }
 
   void setLocalSubtitleOnly(bool value) =>
@@ -610,6 +673,7 @@ class WorksNotifier extends StateNotifier<WorksState> {
     bool clearAgeFilter = false,
     WorksDurationFilter? durationFilter,
     Set<String>? quickTags,
+    Set<String>? excludedTags,
     int? subtitleFilter,
     bool? localSubtitleOnly,
     SortOrder? sortOption,
@@ -620,9 +684,9 @@ class WorksNotifier extends StateNotifier<WorksState> {
       ageFilter: clearAgeFilter ? null : ageFilter ?? previous.ageFilter,
       durationFilter: durationFilter,
       selectedQuickTags: quickTags
-          ?.map((tag) => tag.trim())
-          .where((tag) => tag.isNotEmpty)
+          ?.where((tag) => tag.trim().isNotEmpty)
           .toSet(),
+      excludedTags: excludedTags?.where((tag) => tag.trim().isNotEmpty).toSet(),
       subtitleFilter: subtitleFilter,
       localSubtitleOnly: localSubtitleOnly,
       sortOption: sortOption,
@@ -632,66 +696,125 @@ class WorksNotifier extends StateNotifier<WorksState> {
 
     state = next;
     reapplyFilters();
-    if (next.sortOption != previous.sortOption ||
-        next.sortDirection != previous.sortDirection ||
-        next.subtitleFilter != previous.subtitleFilter) {
-      unawaited(refresh(resetPage: true));
+    _reloadServerFilters(previous);
+  }
+
+  void _reloadServerFilters(WorksState previous) {
+    final next = state;
+    if (next.sortOption == previous.sortOption &&
+        next.sortDirection == previous.sortDirection &&
+        _serverSubtitle(next) == _serverSubtitle(previous) &&
+        _serverQuery(next) == _serverQuery(previous)) {
+      return;
+    }
+    if (next.displayMode == DisplayMode.all) {
+      unawaited(refresh());
+    } else {
+      _requestGates[DisplayMode.all]!.invalidate();
+      _updateModeState(DisplayMode.all, (_) => const WorksModeSnapshot());
     }
   }
 
+  void _invalidateModeCaches({DisplayMode? keep}) {
+    for (final mode in DisplayMode.values) {
+      if (mode != keep) _requestGates[mode]!.invalidate();
+    }
+    state = state.copyWith(
+      modeStates: {
+        for (final mode in DisplayMode.values)
+          mode: mode == keep ? _getModeState(mode) : const WorksModeSnapshot(),
+      },
+    );
+  }
+
+  void _refreshForSite() {
+    _invalidateModeCaches();
+    unawaited(refresh());
+  }
+
   void resetFilters() => applyFilters(
-        clearAgeFilter: true,
-        durationFilter: WorksDurationFilter.all,
-        quickTags: const {},
-        subtitleFilter: SubtitleFilterMode.all.value,
-        localSubtitleOnly: false,
-      );
+    clearAgeFilter: true,
+    durationFilter: WorksDurationFilter.all,
+    quickTags: const {},
+    excludedTags: const {},
+    subtitleFilter: SubtitleFilterMode.all.value,
+    localSubtitleOnly: false,
+  );
 
   void reapplyFilters() {
     final blockedItems = _ref.read(blockedItemsProvider);
     final updatedStates = state.modeStates.map((mode, snapshot) {
-      final filteredWorks = _filterWorks(snapshot.rawWorks, blockedItems);
+      final queryIsCurrent =
+          !snapshot.usesLocalFallback &&
+          snapshot.serverQuery == _serverQuery(state);
+      final filteredWorks = _filterWorks(
+        snapshot.rawWorks,
+        blockedItems,
+        serverQuery: queryIsCurrent ? snapshot.serverQuery : '',
+        serverSubtitle: snapshot.serverSubtitle,
+      );
       return MapEntry(mode, snapshot.copyWith(works: filteredWorks));
     });
     state = state.copyWith(modeStates: updatedStates);
   }
 
-  List<Work> _filterWorks(List<Work> works, BlockedItemsState blockedItems) {
+  List<Work> _filterWorks(
+    List<Work> works,
+    BlockedItemsState blockedItems, {
+    String serverQuery = '',
+    int serverSubtitle = 0,
+  }) {
     // 获取本地字幕库的作品ID
     final localSubtitleIds = _ref.read(subtitleLibraryProvider);
     final subtitleFilter = state.subtitleFilter;
     final ageFilter = state.ageFilter;
     final durationFilter = state.durationFilter;
     final localSubtitleOnly = state.localSubtitleOnly;
-    final quickTags =
-        state.selectedQuickTags.map((tag) => tag.toLowerCase()).toList();
+    final quickTags = state.selectedQuickTags
+        .map((tag) => tag.trim().toLowerCase())
+        .toList();
+    final excludedTags = state.excludedTags
+        .map((tag) => tag.trim().toLowerCase())
+        .toSet();
 
     final subtitleFilteredWorks = filterWorksBySubtitleMode(
       works,
       localSubtitleIds,
-      subtitleFilter,
+      subtitleFilter == serverSubtitle ? 0 : subtitleFilter,
     );
 
     return subtitleFilteredWorks.where((work) {
-      if (localSubtitleOnly && !localSubtitleIds.contains(work.id)) return false;
-      if (ageFilter != null && AgeRatingFormatter.level(work.age) != ageFilter) {
+      if (localSubtitleOnly && !localSubtitleIds.contains(work.id)) {
+        return false;
+      }
+      if (ageFilter != null &&
+          (serverQuery.isEmpty ||
+              ageFilter == AgeRatingLevel.unknown ||
+              ageFilter == AgeRatingLevel.r15) &&
+          AgeRatingFormatter.level(work.age) != ageFilter) {
         return false;
       }
       if (!durationFilter.matches(work.duration)) return false;
-      if (quickTags.isNotEmpty) {
+      if (serverQuery.isEmpty && quickTags.isNotEmpty) {
         final title = work.title.toLowerCase();
-        final tagNames =
-            work.tags?.map((tag) => tag.name.toLowerCase()).toList();
-        if (!quickTags.every((query) =>
-            title.contains(query) ||
-            (tagNames?.any((name) => name.contains(query)) ?? false))) {
+        final tagNames = work.tags
+            ?.map((tag) => tag.name.toLowerCase())
+            .toList();
+        if (!quickTags.every(
+          (query) =>
+              title.contains(query) ||
+              (tagNames?.any((name) => name.contains(query)) ?? false),
+        )) {
           return false;
         }
       }
       // Check tags
       if (work.tags != null) {
         for (final tag in work.tags!) {
-          if (blockedItems.tags.contains(tag.name)) return false;
+          if (blockedItems.tags.contains(tag.name) ||
+              excludedTags.contains(tag.name.trim().toLowerCase())) {
+            return false;
+          }
         }
       }
       // Check CVs
@@ -738,16 +861,19 @@ final worksProvider = StateNotifierProvider<WorksNotifier, WorksState>((ref) {
     }
   });
 
-  // 监听用户切换，自动刷新作品列表
-  ref.listen(currentUserProvider, (previous, next) {
-    // 只有当用户真正变化时才刷新（用户名或服务器地址不同）
-    final prevUser = previous;
-    final nextUser = next;
-    if (prevUser?.name != nextUser?.name || prevUser?.host != nextUser?.host) {
-      _log.captureOutput('[WorksProvider] User changed, refreshing works list');
-      notifier.refresh();
-    }
-  });
+  ref.listen(
+    authProvider.select(
+      (auth) => (
+        auth.host,
+        auth.isAuthenticated,
+        auth.currentUser?.name,
+        auth.currentUser?.recommenderUuid,
+      ),
+    ),
+    (previous, next) {
+      if (previous != next) notifier._refreshForSite();
+    },
+  );
 
   // 监听屏蔽列表变化，重新过滤
   ref.listen(blockedItemsProvider, (previous, next) {
@@ -759,7 +885,8 @@ final worksProvider = StateNotifierProvider<WorksNotifier, WorksState>((ref) {
   // 监听本地字幕库变化，当字幕筛选开启时重新过滤
   ref.listen(subtitleLibraryProvider, (previous, next) {
     if (previous != next &&
-        (notifier.isSubtitleFilterActive || notifier.isLocalSubtitleOnlyActive)) {
+        (notifier.isSubtitleFilterActive ||
+            notifier.isLocalSubtitleOnlyActive)) {
       notifier.reapplyFilters();
     }
   });
