@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
@@ -13,8 +14,10 @@ import '../services/local_work_metadata_service.dart';
 import '../services/offline_local_file_scanner.dart';
 import '../services/subtitle_library_service.dart';
 import '../services/subtitle_database.dart';
+import '../services/work_audio_collector.dart';
 import '../services/log_service.dart';
 import '../utils/encoding_utils.dart';
+import '../utils/server_utils.dart';
 import '../services/translation_service.dart';
 import '../services/storage_service.dart';
 import 'auth_provider.dart';
@@ -22,6 +25,38 @@ import 'audio_provider.dart';
 import 'settings_provider.dart';
 
 final _log = LogService.instance;
+
+String resolveOnlineLyricUrl({
+  required dynamic lyricFile,
+  required String host,
+  required String token,
+}) {
+  final map = lyricFile is Map ? lyricFile : null;
+  final streamUrl = map?['mediaStreamUrl']?.toString().trim();
+  final downloadUrl = map?['mediaDownloadUrl']?.toString().trim();
+  final hash = map?['hash']?.toString().trim();
+  final rawPath = (streamUrl != null && streamUrl.isNotEmpty)
+      ? streamUrl
+      : (downloadUrl != null && downloadUrl.isNotEmpty)
+          ? downloadUrl
+          : '/api/media/stream/$hash';
+  return ServerUtils.resolveServerAssetUrl(
+    host,
+    rawPath,
+    token: token.isEmpty ? null : token,
+  );
+}
+
+int _subtitleExtensionRank(String filePath) {
+  switch (path.extension(filePath).toLowerCase()) {
+    case '.lrc':
+      return 2;
+    case '.vtt':
+      return 1;
+    default:
+      return 0;
+  }
+}
 
 // 字幕状态
 class LyricState {
@@ -285,11 +320,11 @@ class LyricController extends StateNotifier<LyricState> {
       }
 
       // 构建字幕 URL
-      String normalizedUrl = host;
-      if (!host.startsWith('http://') && !host.startsWith('https://')) {
-        normalizedUrl = 'https://$host';
-      }
-      final lyricUrl = '$normalizedUrl/api/media/stream/$hash?token=$token';
+      final lyricUrl = resolveOnlineLyricUrl(
+        lyricFile: lyricFile,
+        host: host,
+        token: token,
+      );
 
       String? content;
 
@@ -313,7 +348,10 @@ class LyricController extends StateNotifier<LyricState> {
           options: Options(
             responseType: ResponseType.bytes,
             receiveTimeout: const Duration(seconds: 30),
-            headers: StorageService.serverCookieHeaders,
+            headers: {
+              ...StorageService.serverCookieHeaders,
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
           ),
         );
         if (!_isCurrentLoadRequest(requestId)) return;
@@ -393,28 +431,63 @@ class LyricController extends StateNotifier<LyricState> {
         if (records.isNotEmpty) {
           String? bestMatchPath;
           double bestScore = 0.0;
+          int bestRank = -1;
 
           for (final record in records) {
             final (isMatch, score) =
                 SubtitleLibraryService.checkMatch(record.fileName, trackTitle);
-            if (isMatch && score > bestScore) {
+            if (!isMatch) continue;
+            final rank = _subtitleExtensionRank(record.fileName);
+            if (score > bestScore ||
+                (score == bestScore && rank > bestRank)) {
               final absolutePath = record.absolutePath(libraryRoot);
               // 验证文件是否仍存在（DB 可能过期）
               if (!await File(absolutePath).exists()) continue;
               bestScore = score;
+              bestRank = rank;
               bestMatchPath = absolutePath;
-              if (score == 1.0) {
-                _log.captureOutput(
-                    '[Lyric] 在数据库中找到完美匹配 (workId=$workId): ${record.fileName}');
-                return absolutePath;
-              }
             }
           }
 
           if (bestMatchPath != null) {
             _log.captureOutput(
-                '[Lyric] 在数据库中找到最佳匹配 (workId=$workId, score=$bestScore)');
+                '[Lyric] 在数据库中找到最佳匹配 (workId=$workId, score=$bestScore): ${path.basename(bestMatchPath)}');
             return bestMatchPath;
+          }
+        }
+
+        // DB 未命中时扫描磁盘上该作品的已解析字幕目录并补齐索引
+        final diskSubtitles =
+            await WorkAudioCollector.librarySubtitlesForWork(workId);
+        if (diskSubtitles.isNotEmpty) {
+          String? bestDiskPath;
+          double bestScore = 0.0;
+          int bestRank = -1;
+
+          for (final filePath in diskSubtitles) {
+            final fileName = path.basename(filePath);
+            final (isMatch, score) =
+                SubtitleLibraryService.checkMatch(fileName, trackTitle);
+            if (!isMatch) continue;
+            final rank = _subtitleExtensionRank(fileName);
+            if (score > bestScore ||
+                (score == bestScore && rank > bestRank)) {
+              if (!await File(filePath).exists()) continue;
+              bestScore = score;
+              bestRank = rank;
+              bestDiskPath = filePath;
+            }
+          }
+
+          if (bestDiskPath != null) {
+            _log.captureOutput(
+                '[Lyric] 磁盘补扫命中字幕 (workId=$workId, score=$bestScore): ${path.basename(bestDiskPath)}');
+            unawaited(
+              SubtitleLibraryService.refreshDirectoryCache(
+                path.dirname(bestDiskPath),
+              ),
+            );
+            return bestDiskPath;
           }
         }
       }
@@ -425,19 +498,19 @@ class LyricController extends StateNotifier<LyricState> {
       if (savedRecords.isNotEmpty) {
         String? bestMatchPath;
         double bestScore = 0.0;
+        int bestRank = -1;
 
         for (final record in savedRecords) {
           final (isMatch, score) =
               SubtitleLibraryService.checkMatch(record.fileName, trackTitle);
-          if (isMatch && score > bestScore) {
+          if (!isMatch) continue;
+          final rank = _subtitleExtensionRank(record.fileName);
+          if (score > bestScore || (score == bestScore && rank > bestRank)) {
             final absolutePath = record.absolutePath(libraryRoot);
             if (!await File(absolutePath).exists()) continue;
             bestScore = score;
+            bestRank = rank;
             bestMatchPath = absolutePath;
-            if (score == 1.0) {
-              _log.captureOutput('[Lyric] 在"已保存"中找到完美匹配: ${record.fileName}');
-              return absolutePath;
-            }
           }
         }
 
@@ -945,17 +1018,11 @@ class LyricController extends StateNotifier<LyricState> {
       }
 
       // 构建字幕 URL
-      String normalizedUrl = host;
-      if (!host.startsWith('http://') && !host.startsWith('https://')) {
-        if (host.contains('localhost') ||
-            host.startsWith('127.0.0.1') ||
-            host.startsWith('192.168.')) {
-          normalizedUrl = 'http://$host';
-        } else {
-          normalizedUrl = 'https://$host';
-        }
-      }
-      final lyricUrl = '$normalizedUrl/api/media/stream/$hash?token=$token';
+      final lyricUrl = resolveOnlineLyricUrl(
+        lyricFile: lyricFile,
+        host: host,
+        token: token,
+      );
 
       String content;
 
@@ -990,7 +1057,10 @@ class LyricController extends StateNotifier<LyricState> {
           options: Options(
             responseType: ResponseType.bytes,
             receiveTimeout: const Duration(seconds: 30),
-            headers: StorageService.serverCookieHeaders,
+            headers: {
+              ...StorageService.serverCookieHeaders,
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
           ),
         );
         if (!_isCurrentLoadRequest(requestId)) return;

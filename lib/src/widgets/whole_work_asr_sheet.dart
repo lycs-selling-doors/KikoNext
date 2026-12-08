@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/work.dart';
 import '../providers/local_asr_provider.dart';
+import '../services/local_asr_service.dart';
 import '../services/work_audio_collector.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/snackbar_util.dart';
@@ -54,6 +55,13 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
   Future<void> _submit(List<WorkAudioItem> selected) async {
     setState(() => _submitting = true);
     try {
+      final stemCounts = <String, int>{};
+      for (final item in selected) {
+        final stem = LocalAsrService.sanitizeOutputBaseName(
+          item.track.title,
+        ).toLowerCase();
+        stemCounts.update(stem, (value) => value + 1, ifAbsent: () => 1);
+      }
       final count = await ref
           .read(localAsrProvider.notifier)
           .enqueueTracksBatch([
@@ -61,7 +69,15 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
               (
                 track: item.track,
                 work: widget.work,
-                outputBaseName: item.outputBaseName,
+                outputBaseName:
+                    stemCounts[LocalAsrService.sanitizeOutputBaseName(
+                              item.track.title,
+                            ).toLowerCase()] ==
+                            1
+                        ? LocalAsrService.sanitizeOutputBaseName(
+                            item.track.title,
+                          )
+                        : item.outputBaseName,
               ),
           ]);
       if (!mounted) return;

@@ -25,6 +25,11 @@ class SubtitleMatcher {
     '.m4b',
   ];
 
+  static final _asrHashSuffix = RegExp(
+    r'_[0-9a-f]{6}(?:_\d+)?$',
+    caseSensitive: false,
+  );
+
   static SubtitleMatchResult check(
     String subtitleFileName,
     String audioFileName,
@@ -41,7 +46,7 @@ class SubtitleMatcher {
       }
     }
 
-    if (subtitleContentName == null) {
+    if (subtitleContentName == null || subtitleContentName.endsWith('.raw')) {
       return const SubtitleMatchResult(isMatch: false, score: 0.0);
     }
 
@@ -52,6 +57,31 @@ class SubtitleMatcher {
       return const SubtitleMatchResult(isMatch: true, score: 1.0);
     }
 
+    var best = _matchBaseNames(audioBaseName, subtitleBaseName, capScore: 1.0);
+    final strippedSubtitle = _stripAsrHashSuffix(subtitleBaseName);
+    if (strippedSubtitle != subtitleBaseName) {
+      final candidate = _matchBaseNames(
+        audioBaseName,
+        strippedSubtitle,
+        capScore: 0.98,
+      );
+      if (candidate.score > best.score || (!best.isMatch && candidate.isMatch)) {
+        best = candidate;
+      }
+    }
+
+    return best;
+  }
+
+  static SubtitleMatchResult _matchBaseNames(
+    String audioBaseName,
+    String subtitleBaseName, {
+    required double capScore,
+  }) {
+    if (audioBaseName == subtitleBaseName) {
+      return SubtitleMatchResult(isMatch: true, score: capScore);
+    }
+
     final normalizedAudio = normalizeForMatching(audioBaseName);
     final normalizedSubtitle = normalizeForMatching(subtitleBaseName);
 
@@ -60,17 +90,24 @@ class SubtitleMatcher {
     }
 
     if (normalizedAudio == normalizedSubtitle) {
-      return const SubtitleMatchResult(isMatch: true, score: 1.0);
+      return SubtitleMatchResult(isMatch: true, score: capScore);
     }
 
     final similarity =
         _calculateSimilarity(normalizedAudio, normalizedSubtitle);
     final threshold = normalizedAudio.length < 10 ? 0.9 : 0.85;
+    final capped = similarity > capScore ? capScore : similarity;
 
     return SubtitleMatchResult(
       isMatch: similarity >= threshold,
-      score: similarity,
+      score: capped,
     );
+  }
+
+  static String _stripAsrHashSuffix(String baseName) {
+    final match = _asrHashSuffix.firstMatch(baseName);
+    if (match == null || match.start == 0) return baseName;
+    return baseName.substring(0, match.start);
   }
 
   static bool isSubtitleForAudio(

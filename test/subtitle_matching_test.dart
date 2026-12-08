@@ -83,5 +83,29 @@ void main() {
         true,
       );
     });
+
+    test('matches hashed ASR subtitles below exact match score', () {
+      final singleHashed = SubtitleMatcher.check(
+        'Track01_3f9a1b.lrc',
+        'Track01.mp3',
+      );
+      final duplicateHashed = SubtitleMatcher.check(
+        'Track01_3f9a1b_2.vtt',
+        'Track01.mp3',
+      );
+      final exactMatch = SubtitleMatcher.check('Track01.lrc', 'Track01.mp3');
+
+      expect(singleHashed.isMatch, isTrue);
+      expect(duplicateHashed.isMatch, isTrue);
+      expect(singleHashed.score, lessThan(exactMatch.score));
+      expect(duplicateHashed.score, lessThan(exactMatch.score));
+    });
+
+    test('rejects AI polish .raw backup subtitle files', () {
+      expect(SubtitleMatcher.check('Track01.raw.lrc', 'Track01.mp3').isMatch,
+          isFalse);
+      expect(SubtitleMatcher.check('Track01.raw.vtt', 'Track01.mp3').isMatch,
+          isFalse);
+    });
   });
 }
