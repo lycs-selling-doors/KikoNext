@@ -96,6 +96,7 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
   final LocalAsrService _service = LocalAsrService.instance;
   StreamSubscription<Map<Object?, Object?>>? _eventSub;
   final Set<String> _handledCompletions = <String>{};
+  final Set<String> _syncedCompletedJobs = <String>{};
 
   Future<void> _init() async {
     if (!_service.isSupported) {
@@ -120,14 +121,22 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
         _service.getLogs(limit: 200),
       ]);
       if (!mounted) return;
+      final settings = results[2] as LocalAsrSettings;
+      final jobs = results[3] as List<LocalAsrJob>;
       state = state.copyWith(
         runtimeInfo: results[0] as LocalAsrRuntimeInfo,
         modelStatus: results[1] as LocalAsrModelStatus,
-        settings: results[2] as LocalAsrSettings,
-        jobs: results[3] as List<LocalAsrJob>,
+        settings: settings,
+        jobs: jobs,
         logs: results[4] as List<LocalAsrLogEntry>,
         isLoading: false,
         clearError: true,
+      );
+      unawaited(
+        _syncCompletedJobDirectories(
+          jobs,
+          autoSave: settings.autoSaveToSubtitleLibrary,
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -195,9 +204,34 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     }
   }
 
+  Future<void> _syncCompletedJobDirectories(
+    List<LocalAsrJob> jobs, {
+    required bool autoSave,
+  }) async {
+    if (!autoSave) return;
+    final dirs = <String>{};
+    for (final job in jobs) {
+      if (!job.isCompleted) continue;
+      if (!_syncedCompletedJobs.add(job.jobId)) continue;
+      final subtitlePath = job.lrcPath ?? job.vttPath;
+      if (subtitlePath == null || subtitlePath.isEmpty) continue;
+      if (await File(subtitlePath).exists()) {
+        dirs.add(p.dirname(subtitlePath));
+      }
+    }
+    if (dirs.isEmpty) return;
+    try {
+      await SubtitleLibraryService.ensureInitialized();
+      for (final dir in dirs) {
+        await SubtitleLibraryService.refreshDirectoryCache(dir);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _handleJobCompleted(LocalAsrJob job) async {
     if (_handledCompletions.contains(job.jobId)) return;
     _handledCompletions.add(job.jobId);
+    _syncedCompletedJobs.add(job.jobId);
 
     final subtitlePath = job.lrcPath ?? job.vttPath;
     if (subtitlePath == null || subtitlePath.isEmpty) return;

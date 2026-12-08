@@ -1,6 +1,6 @@
 # KikoNext
 
-**KikoNext** (`v0.1.1`) is a strictly Android client built on top of [KikoFlu](https://github.com/pa-jesusf/KikoFlu), combining an original flat "Acoustic Studio" UI redesign with an offline on-device ASMR Japanese subtitle transcription pipeline.
+**KikoNext** (`v0.1.2`) is a strictly Android client built on top of [KikoFlu](https://github.com/pa-jesusf/KikoFlu), combining an original flat "Acoustic Studio" UI redesign with an offline on-device ASMR Japanese subtitle transcription pipeline.
 
 ## Highlights
 

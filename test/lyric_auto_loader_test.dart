@@ -261,4 +261,35 @@ void main() {
 
     autoLoaderSubscription.close();
   });
+
+  test('resolveOnlineLyricUrl supports official, subpath proxy, and authless hosts',
+      () {
+    expect(
+      resolveOnlineLyricUrl(
+        lyricFile: const {'hash': 'abc/1'},
+        host: 'https://api.asmr-200.com',
+        token: 'tok-1',
+      ),
+      'https://api.asmr-200.com/api/media/stream/abc/1?token=tok-1',
+    );
+    expect(
+      resolveOnlineLyricUrl(
+        lyricFile: const {
+          'hash': 'abc/1',
+          'mediaStreamUrl': '/api/media/stream/abc/1',
+        },
+        host: 'https://example.com/kikoeru',
+        token: 'tok-2',
+      ),
+      'https://example.com/kikoeru/api/media/stream/abc/1?token=tok-2',
+    );
+    expect(
+      resolveOnlineLyricUrl(
+        lyricFile: const {'hash': 'abc/1'},
+        host: 'http://192.168.1.10:8888/sub',
+        token: '',
+      ),
+      'http://192.168.1.10:8888/sub/api/media/stream/abc/1',
+    );
+  });
 }
