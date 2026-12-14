@@ -31,7 +31,7 @@ jobs:
           flutter-version: '3.50.1'
           channel: 'stable'
 
-      - name: Install Android SDK 36 Platform & Build-Tools
+      - name: Install Android SDK 36 Platform, Build-Tools & NDK
         run: |
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -40,7 +40,7 @@ jobs:
             sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
           fi
           yes | "$sdkmanager_bin" --licenses >/dev/null 2>&1 || true
-          "$sdkmanager_bin" "platforms;android-36" "build-tools;36.0.0"
+          "$sdkmanager_bin" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
 
       - name: Install Flutter Dependencies & Generate Localizations
         run: |
@@ -109,7 +109,9 @@ jobs:
                       assert req in base_names, f'{flavor}: missing {req}'
                   assert 'libQnnHtp.so' not in base_names, f'{flavor}: unexpected unused QNN library'
                   assert ('libggml-hexagon.so' in base_names) == (flavor == 'snapdragon'), f'{flavor}: Hexagon mismatch'
-              print(f'Verified {apk_path}: sha256={apk_sha}')
+              apk_size = os.path.getsize(apk_path)
+              assert apk_size < 70 * 1024 * 1024, f'{flavor}: APK unexpectedly large ({apk_size} bytes); native stripping may have been skipped'
+              print(f'Verified {apk_path}: size={apk_size / (1024 * 1024):.2f} MiB, sha256={apk_sha}')
           with open('dist/SHA256SUMS.txt', 'w', encoding='utf-8') as f:
               f.write('\n'.join(sums) + '\n')
           PY
