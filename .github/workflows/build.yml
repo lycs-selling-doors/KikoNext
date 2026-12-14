@@ -84,7 +84,7 @@ jobs:
           flutter-version: '3.50.1'
           channel: 'stable'
 
-      - name: Install Android SDK 36 Platform & Build-Tools
+      - name: Install Android SDK 36 Platform, Build-Tools & NDK
         run: |
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -93,7 +93,7 @@ jobs:
             sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
           fi
           yes | "$sdkmanager_bin" --licenses >/dev/null 2>&1 || true
-          "$sdkmanager_bin" "platforms;android-36" "build-tools;36.0.0"
+          "$sdkmanager_bin" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
 
       - name: Install Flutter Dependencies & Generate Localizations
         run: |
