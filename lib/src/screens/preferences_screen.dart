@@ -153,6 +153,8 @@ class PreferencesScreen extends ConsumerWidget {
         ],
         onChanged: (value) async {
           if (value == TranslationSource.llm) {
+            await ref.read(llmSettingsProvider.notifier).ensureLoaded();
+            if (!dialogContext.mounted) return false;
             final llmSettings = ref.read(llmSettingsProvider);
             if (llmSettings.apiKey.isEmpty) {
               final shouldConfigure = await showCommonConfirmationDialog(
@@ -287,9 +289,8 @@ class PreferencesScreen extends ConsumerWidget {
       confirmLabel: S.of(context).confirm,
       initialValue: initialValue,
       icon: Icons.language,
-      validator: (value) => value.isEmpty
-          ? S.of(context).translationCustomLanguageHint
-          : null,
+      validator: (value) =>
+          value.isEmpty ? S.of(context).translationCustomLanguageHint : null,
     );
     return result?.trim().isEmpty == true ? null : result?.trim();
   }
@@ -420,7 +421,9 @@ class PreferencesScreen extends ConsumerWidget {
               SettingsNavigationTile(
                 icon: Icons.language,
                 title: S.of(context).translationTargetLanguage,
-                subtitle: S.of(context).currentSettingLabel(
+                subtitle: S
+                    .of(context)
+                    .currentSettingLabel(
                       _targetLanguageLabel(
                         context,
                         translationLanguagePreferences,
@@ -438,19 +441,18 @@ class PreferencesScreen extends ConsumerWidget {
                     .read(autoSaveTranslatedLyricsProvider.notifier)
                     .setEnabled(enabled),
               ),
-              if (translationSource == TranslationSource.llm)
-                SettingsNavigationTile(
-                  icon: Icons.settings_input_component,
-                  title: S.of(context).llmSettings,
-                  subtitle: S.of(context).llmSettingsSubtitle,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => const LLMSettingsScreen(),
-                      ),
-                    );
-                  },
-                ),
+              SettingsNavigationTile(
+                icon: Icons.settings_input_component,
+                title: S.of(context).llmSettings,
+                subtitle: S.of(context).llmSettingsSubtitle,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => const LLMSettingsScreen(),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
           const SizedBox(height: 16),
@@ -520,8 +522,6 @@ class PreferencesScreen extends ConsumerWidget {
                     ),
                 onTap: () => _showPreloadThresholdDialog(context),
               ),
-              if (_supportsAudioGain(Theme.of(context).platform))
-                _AudioGainSettingsTile(ref: ref),
               SettingsSwitchTile(
                 icon: Icons.screen_lock_portrait,
                 title: S.of(context).keepScreenAwake,
@@ -531,52 +531,66 @@ class PreferencesScreen extends ConsumerWidget {
                   ref.read(keepScreenAwakeProvider.notifier).setEnabled(value);
                 },
               ),
-              if (Theme.of(context).platform == TargetPlatform.android ||
-                  Theme.of(context).platform == TargetPlatform.iOS)
-                _AudioHapticsSettingsTile(ref: ref),
-              // 仅在 Android, Windows 和 macOS 平台上显示音频直通设置
-              if (Theme.of(context).platform == TargetPlatform.android ||
-                  Theme.of(context).platform == TargetPlatform.windows ||
-                  Theme.of(context).platform == TargetPlatform.macOS)
-                SettingsSwitchTile(
-                  icon: Icons.surround_sound,
-                  title: S.of(context).audioPassthrough,
-                  subtitle: Theme.of(context).platform == TargetPlatform.windows
-                      ? S.of(context).audioPassthroughDescWindows
-                      : Theme.of(context).platform == TargetPlatform.macOS
-                      ? S.of(context).audioPassthroughDescMac
-                      : S.of(context).audioPassthroughDescAndroid,
-                  subtitleStyle: const TextStyle(fontSize: 12),
-                  value: ref.watch(audioPassthroughProvider),
-                  onChanged: (value) async {
-                    if (value) {
-                      final confirmed = await showCommonConfirmationDialog(
-                        context: context,
-                        title: S.of(context).warning,
-                        content: Text(S.of(context).audioPassthroughWarning),
-                        confirmLabel: S.of(context).confirm,
-                        variant: ConfirmationDialogVariant.warning,
-                      );
+              ExpansionTile(
+                key:const ValueKey('advanced-audio'),
+                title: Text(Localizations.localeOf(context).languageCode=='zh'?'高级音频设置':'Audio options'),
+                leading: const Icon(Icons.tune_rounded),
+                children: [
+                  if (_supportsAudioGain(Theme.of(context).platform))
+                    _AudioGainSettingsTile(ref: ref),
+                  if (Theme.of(context).platform == TargetPlatform.android ||
+                      Theme.of(context).platform == TargetPlatform.iOS)
+                    _AudioHapticsSettingsTile(ref: ref),
+                  // 仅在 Android, Windows 和 macOS 平台上显示音频直通设置
+                  if (Theme.of(context).platform == TargetPlatform.android ||
+                      Theme.of(context).platform == TargetPlatform.windows ||
+                      Theme.of(context).platform == TargetPlatform.macOS)
+                    SettingsSwitchTile(
+                      icon: Icons.surround_sound,
+                      title: S.of(context).audioPassthrough,
+                      subtitle:
+                          Theme.of(context).platform == TargetPlatform.windows
+                          ? S.of(context).audioPassthroughDescWindows
+                          : Theme.of(context).platform == TargetPlatform.macOS
+                          ? S.of(context).audioPassthroughDescMac
+                          : S.of(context).audioPassthroughDescAndroid,
+                      subtitleStyle: const TextStyle(fontSize: 12),
+                      value: ref.watch(audioPassthroughProvider),
+                      onChanged: (value) async {
+                        if (value) {
+                          final confirmed = await showCommonConfirmationDialog(
+                            context: context,
+                            title: S.of(context).warning,
+                            content: Text(
+                              S.of(context).audioPassthroughWarning,
+                            ),
+                            confirmLabel: S.of(context).confirm,
+                            variant: ConfirmationDialogVariant.warning,
+                          );
 
-                      if (confirmed != true) return;
-                    }
+                          if (confirmed != true) return;
+                        }
 
-                    ref.read(audioPassthroughProvider.notifier).toggle(value);
-                    if (context.mounted) {
-                      SnackBarUtil.showSuccess(
-                        context,
-                        value
-                            ? ((Theme.of(context).platform ==
-                                          TargetPlatform.windows ||
-                                      Theme.of(context).platform ==
-                                          TargetPlatform.macOS)
-                                  ? S.of(context).exclusiveModeEnabled
-                                  : S.of(context).audioPassthroughEnabled)
-                            : S.of(context).audioPassthroughDisabled,
-                      );
-                    }
-                  },
-                ),
+                        ref
+                            .read(audioPassthroughProvider.notifier)
+                            .toggle(value);
+                        if (context.mounted) {
+                          SnackBarUtil.showSuccess(
+                            context,
+                            value
+                                ? ((Theme.of(context).platform ==
+                                              TargetPlatform.windows ||
+                                          Theme.of(context).platform ==
+                                              TargetPlatform.macOS)
+                                      ? S.of(context).exclusiveModeEnabled
+                                      : S.of(context).audioPassthroughEnabled)
+                                : S.of(context).audioPassthroughDisabled,
+                          );
+                        }
+                      },
+                    ),
+                ],
+              ),
             ],
           ),
           const SizedBox(height: 16),

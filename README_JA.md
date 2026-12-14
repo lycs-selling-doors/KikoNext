@@ -1,134 +1,41 @@
-<div align="center">
-  <img src="assets/icons/app_icon_opaque.png" alt="KikoFlu" width="120" height="120">
+# KikoNext
 
-  # KikoFlu
+[简体中文](README.md) | [English](README_EN.md) | 日本語
 
-  [English](README_EN.md) | 日本語 | [简体中文](README.md)
-  
-  クロスプラットフォーム同人音声クライアント。Kikoeru 自前サーバーおよびオンラインサービスに対応。
+[![Platform](https://img.shields.io/badge/Platform-Android%20arm64--v8a-3DDC84?logo=android)](https://github.com/lycs-selling-doors/KikoNext/releases)
+[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-  [![Flutter](https://img.shields.io/badge/Flutter-3.0+-02569B?logo=flutter)](https://flutter.dev)
-  [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
-  [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+**KikoNext** (`v0.2.0`) は、上流オープンソースプロジェクト **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** をベースに二次開発した Android (`arm64-v8a`) 向け ASMR クライアントです。フラットな「Acoustic Studio」UI に加え、端末内オフライン日本語 ASMR 音声文字起こしおよびリアルタイム同時翻訳（随听随译）を備えています。
 
-
-</div>
-
-<div align="center">
-  <img src="screenshots/8.png" width="900" alt="KikoFlu スクリーンショット">
-</div>
-
-## 機能
-
-### 🎵 メディア再生
-- バックグラウンド再生と自動キャッシュ
-- ミニプレーヤー、再生項目、再生位置の永続化
-- 再生速度調整
-- リピート（単曲 / リスト）・シャッフル再生
-- グローバル音声ゲイン（減衰 / 増幅）
-- 音声ハプティクス（Beta）：モバイル端末で音声特徴に応じた振動を制御
-- マルチフォーマット対応：音声、動画、テキスト、画像、PDF など
-- 作品全体または選択的ダウンロード、並行ダウンロード管理
-- オフラインダウンロードの検索・並べ替え
-- ローカルインポート作品のメタデータ認識
-
-### 📝 字幕システム
-- 字幕自動読み込み
-- 字幕のインポート、編集、タイミング調整
-- `.vtt`、`.srt`、`.lrc`、`.txt`、`.ass`、`.ssa`、`.sub`、`.idx`、`.sbv`、`.dfxp`、`.ttml` に対応
-- 再生中のリアルタイム字幕・歌詞翻訳
-- プレイヤー内で再生中字幕を翻訳し、完了後すぐに表示・保存
-- 歌詞 / 字幕の全画面表示
-- 字幕ライブラリ（SQLite インデックス、高速検索）
-- 保存先ディレクトリのカスタマイズ、ドライブ間コピー対応
-
-### 🎨 インターフェース
-- 全プラットフォーム対応（Android / iOS / Windows / macOS / Linux）
-- Material Design 3
-- Liquid Glass ナビゲーションとミニプレーヤー（Apple 系 26+ プラットフォームではデフォルトで有効、その他では互換モードを使用）
-- 横画面モード対応
-- ライト・ダークテーマ
-- タイトル、ファイルディレクトリ、テキストファイルの翻訳
-- タグ自動翻訳（中国語 / 英語 / 日本語）
-- プライバシーモード
-- 評価システム
-- おすすめ作品
-
-### 🔍 検索
-- 高度な検索（複数タグ / 除外タグ対応）
-- 多次元フィルタ（タグ、評価、発売日など）
-- 作品情報の詳細表示
-
-### 🌐 多言語対応
-- 简体中文 / 繁體中文 / English / 日本語 / Русский
-- 多形式・多言語翻訳に対応
-
-### ⚙️ 設定
-- マルチアカウント対応
-- カスタムサーバーアドレス（[ガイド](https://github.com/pa-jesusf/KikoFlu/wiki/%E4%BD%BF%E7%94%A8%E8%87%AA%E5%BB%BA%E5%90%8E%E7%AB%AF%E6%9C%8D%E5%8A%A1%E5%99%A8)）、接続遅延テスト可能
-- キャッシュサイズ制限とクリーンアップ戦略
-- テーマ・カラースキームのカスタマイズ
-- 翻訳ターゲット言語を個別に設定可能、LLM モードではカスタム言語入力に対応
-- 字幕ライブラリ優先度、音声形式、プリロード、音声ゲインなどの再生設定
-- 豊富な UI カスタマイズオプション
-- アプリ内ログシステム（エクスポート対応）
-- アップデートチェック
-
-### 📝 フローティング字幕
-- Android、iOS、Windows、macOS、Linux に対応
-- Android はロック / アンロックとタッチパススルー、デスクトップはクリック透過に対応
-- iOS はシステムのピクチャ・イン・ピクチャを使用
+> **上流プロジェクト・ライセンスおよび非商用に関する声明**
+> - 本プロジェクトは **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** の派生作品であり、**[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** の下で公開されています。上流作者およびすべてのコントリビューターに深く感謝いたします。
+> - 本プロジェクトは**非商用**の個人オープンソースプロジェクトであり、技術学習・研究および個人利用のみを目的としています。**音声コンテンツや有料サービスの提供は一切行わず、商用利用を意図していません。** 外部・セルフホストサーバーや外部 LLM API を利用する際は、現地の法令、利用規約および著作権規定を遵守してください。
 
 ---
 
-## ダウンロード
+## 主な特徴
 
-最新バージョンは [Releases](https://github.com/pa-jesusf/KikoFlu/releases/latest) からダウンロードできます。
-
-対応プラットフォーム：Android（universal / arm64-v8a）、iOS（未署名 IPA）、Windows（インストーラー / ポータブル）、macOS（DMG）、Linux（x64 / arm64）
-
-### AltStore / SideStore
-
-iOS ユーザーは AltStore または SideStore にソースを追加して、KikoFlu を簡単にインストール・更新できます：
-
-**ソース URL：** `https://raw.githubusercontent.com/pa-jesusf/KikoFlu/main/altstore-source.json`
+- **「Acoustic Studio」UI とプレーヤー強化**：4 タブ構成、初回オンボーディング、ジャケット自動配色、精密ラウドネス調整（`-12`〜`+12 dB`）、全画面・ミニプレーヤー・フローティング字幕の統一同期、リアルタイム文字起こし中の字幕検索ジャンプに対応。
+- **ローカル字幕をキャッシュ対象外に保護**：字幕ライブラリ、リアルタイム生成アーカイブ、ローカル保存済みオンライン字幕はいずれもキャッシュディレクトリ外に永続保存され、キャッシュ容量の集計やキャッシュ削除の影響を受けません。
+- **端末内オフライン ASMR 音声認識＆同時翻訳**：16 kHz アンチエイリアスステレオデコード + 50 Hz Stereo PCEN + 内蔵 **AsmrTinyCrnn V3 R18** ONNX VAD、`llama.cpp b12470`（Snapdragon Hexagon `HTP0` + CPU フォールバック）および ONNX / `Transcribe 2 Nano` ローカルモデル導入に対応。30 秒ローリングウィンドウでの常駐モデル再利用、DeepSeek ストリーミング校正・翻訳、台本参照（UTF-8 / Shift_JIS / GBK 対応）、VTT エクスポートをサポート。
+- **セキュリティ強化と APK 軽量化**：Android Keystore（AES-256-GCM）による API キー・認証トークン・Cookie の暗号化保存と自動移行、同一オリジン認証チェック、ネイティブデバッグシンボル除去＋R8 最適化により Release APK を約 185 MiB から **約 48.8 MiB** へ削減。
 
 ---
 
-## ソースからビルド
+## ビルドフレーバー（Android `arm64-v8a`）
 
-### 必要環境
-- Flutter SDK 3.0+
-- Dart SDK 3.0+
-
-```bash
-git clone https://github.com/pa-jesusf/KikoFlu.git
-cd KikoFlu
-flutter pub get
-```
-
-### ビルドコマンド
-
-| プラットフォーム | コマンド |
-|------------------|---------|
-| Android | `flutter build apk --release --split-per-abi` |
-| Windows | `flutter build windows --release` |
-| macOS | `flutter build macos --release` |
-| Linux | `flutter build linux --release` |
-| iOS | `./build_ios_xcode.sh` |
+| フレーバー | 対象端末 | 推論ランタイム | パッケージ名 |
+| --- | --- | --- | --- |
+| `snapdragon` | Qualcomm Snapdragon `arm64-v8a` 端末 | `llama.cpp b12470` Snapdragon ランタイム（Hexagon `HTP0` + CPU）& `onnxruntime-android:1.29.0` | `com.kikonext.app` |
+| `cpu` | 汎用 Android `arm64-v8a` 端末 | `llama.cpp b12470` CPU ランタイム & `onnxruntime-android:1.29.0` | `com.kikonext.app` |
 
 ---
 
-## 関連プロジェクト
+## 謝辞とライセンス
 
-- [Kikoeru](https://github.com/Number178/kikoeru-express) — セルフホスト型バックエンドサーバー
-- [asmr.one](https://www.asmr.one) — オンラインサービス
+- **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** — 上流クロスプラットフォーム同人音声クライアント（GPL-3.0）
+- **AsmrSegmenter (`AsmrTinyCrnn V3 R18`)** — 50 Hz Stereo PCEN ASMR VAD モデル
+- **[Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)** / **`Qwen3-ASR-0.6B-JA-Anime-Galgame`** — 日本語アニメ／ギャルゲー向け音声認識モデル
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** (`b12470`) & **ONNX Runtime (`1.29.0`)**
 
-## ライセンス
-
-[GPL-3.0 License](LICENSE)
-
-## お問い合わせ
-
-- **バグ報告**：[Issues](https://github.com/pa-jesusf/KikoFlu/issues)
-- **コミュニティ**：[Telegram](https://t.me/+PrkiN-pZrXs4ZTU1)
+本プロジェクトは **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** に準拠しています。詳細は [LICENSE](LICENSE) をご参照ください。

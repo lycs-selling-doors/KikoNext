@@ -1,0 +1,258 @@
+{
+  "seconds": 86.66,
+  "clips": 19,
+  "runs": {
+    "nano-bal-1": {
+      "load_s": 3.621591665,
+      "mel_s": 0.102785,
+      "encoder_s": 6.098474,
+      "decoder_s": 1.41948,
+      "elapsed_s": 7.620745,
+      "rtf": 0.08793843757212094,
+      "wall_s": 7.6770027579999995,
+      "wall_rtf": 0.0885876154858066,
+      "peak_mib": 2017.828125,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        31.4,
+        32.0
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "nano-bal-2": {
+      "load_s": 3.596778488,
+      "mel_s": 0.10116800000000001,
+      "encoder_s": 6.041918,
+      "decoder_s": 1.405433,
+      "elapsed_s": 7.548515999999999,
+      "rtf": 0.0871049619201477,
+      "wall_s": 7.604726246999999,
+      "wall_rtf": 0.08775359158781444,
+      "peak_mib": 2021.59765625,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        32.8,
+        33.0
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "nano-gap-1": {
+      "load_s": 4.887207915,
+      "mel_s": 0.237456,
+      "encoder_s": 11.604308000000001,
+      "decoder_s": 1.595635,
+      "elapsed_s": 13.437403,
+      "rtf": 0.15505888529886916,
+      "wall_s": 18.012018848,
+      "wall_rtf": 0.2078469749365336,
+      "peak_mib": 2024.92578125,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        32.6,
+        32.6
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "nano-gap-2": {
+      "load_s": 4.891004841999999,
+      "mel_s": 0.23847100000000002,
+      "encoder_s": 11.397986999999999,
+      "decoder_s": 1.596681,
+      "elapsed_s": 13.233139000000001,
+      "rtf": 0.1527018116778214,
+      "wall_s": 17.810546503999998,
+      "wall_rtf": 0.2055221152088622,
+      "peak_mib": 2022.9453125,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        32.6,
+        32.8
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "nano-pin-2": {
+      "load_s": 4.924810363,
+      "mel_s": 0.215984,
+      "encoder_s": 11.401162000000001,
+      "decoder_s": 1.597327,
+      "elapsed_s": 13.214477,
+      "rtf": 0.15248646434341104,
+      "wall_s": 13.282919109999998,
+      "wall_rtf": 0.15327624174936533,
+      "peak_mib": 2017.45703125,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        31.1,
+        31.4
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "nano-two-1": {
+      "load_s": 4.303750103,
+      "mel_s": 0.112426,
+      "encoder_s": 11.025872,
+      "decoder_s": 1.637224,
+      "elapsed_s": 12.775523,
+      "rtf": 0.14742122086314333,
+      "wall_s": 12.844497390999999,
+      "wall_rtf": 0.14821714044541887,
+      "peak_mib": 2012.5078125,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        31.4,
+        31.4
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-bal-1": {
+      "load_s": 3.38353828,
+      "mel_s": 0.098717,
+      "encoder_s": 10.033055000000001,
+      "decoder_s": 0.32232900000000003,
+      "elapsed_s": 10.4541,
+      "rtf": 0.12063351027002078,
+      "wall_s": null,
+      "wall_rtf": null,
+      "peak_mib": 2520.3671875,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        29.1,
+        29.1
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-bal-2": {
+      "load_s": 3.208938488,
+      "mel_s": 0.098579,
+      "encoder_s": 10.000991,
+      "decoder_s": 0.324938,
+      "elapsed_s": 10.42451,
+      "rtf": 0.12029206092776368,
+      "wall_s": 10.483917079,
+      "wall_rtf": 0.12097757995615047,
+      "peak_mib": 2518.99609375,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        33.0,
+        33.2
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-gap-1": {
+      "load_s": 4.317719008999999,
+      "mel_s": 0.23671,
+      "encoder_s": 19.210299,
+      "decoder_s": 0.342084,
+      "elapsed_s": 19.789094000000002,
+      "rtf": 0.22835326563581818,
+      "wall_s": 24.361172647,
+      "wall_rtf": 0.28111207762520196,
+      "peak_mib": 2519.58203125,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        32.0,
+        32.6
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-gap-2": {
+      "load_s": 4.2959010410000005,
+      "mel_s": 0.2261,
+      "encoder_s": 19.226304,
+      "decoder_s": 0.33486899999999997,
+      "elapsed_s": 19.787273000000003,
+      "rtf": 0.22833225248096012,
+      "wall_s": 24.367371448999997,
+      "wall_rtf": 0.28118360776598195,
+      "peak_mib": 2519.5390625,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        32.8,
+        32.8
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-pin-1": {
+      "load_s": 4.388013226999999,
+      "mel_s": 0.206597,
+      "encoder_s": 19.214011,
+      "decoder_s": 0.33703500000000003,
+      "elapsed_s": 19.757643,
+      "rtf": 0.22799034156473577,
+      "wall_s": null,
+      "wall_rtf": null,
+      "peak_mib": 2520.07421875,
+      "masks": [
+        "0-1"
+      ],
+      "samples": 22,
+      "battery_c": [
+        29.1,
+        30.2
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    },
+    "para-two-1": {
+      "load_s": 4.2346396859999995,
+      "mel_s": 0.111571,
+      "encoder_s": 17.856063,
+      "decoder_s": 0.357634,
+      "elapsed_s": 18.325267,
+      "rtf": 0.21146165474267253,
+      "wall_s": null,
+      "wall_rtf": null,
+      "peak_mib": 2519.64453125,
+      "masks": [
+        "0-7"
+      ],
+      "samples": 22,
+      "battery_c": [
+        30.2,
+        31.1
+      ],
+      "desktop_equal": 19,
+      "equal_to_balanced": 19
+    }
+  }
+}

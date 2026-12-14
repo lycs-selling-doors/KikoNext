@@ -56,17 +56,17 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
     track: Color(0xFF3A3A47),
     text: Color(0xFFF4F4F6),
     muted: Color(0xFFA0A1AD),
-    dim: Color(0xFF6E707D),
+    dim: Color(0xFF93949E),
     accent: Color(0xFF7C6CF6),
     accent2: Color(0xFF6454E8),
     green: Color(0xFF2DD4BF),
     orange: Color(0xFFF59E0B),
     red: Color(0xFFF43F5E),
     line: Color(0x28FFFFFF),
-    tabbar: Color(0xFF141418),
+    tabbar: Color(0xFF111113),
     mini: Color(0xFF19191F),
     toast: Color(0xFF222229),
-    border: Color(0xFF2E2E38),
+    border: Color(0xFF29292F),
   );
 
   static const light = KikoNextPalette(
@@ -78,7 +78,7 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
     track: Color(0xFFC9C5BC),
     text: Color(0xFF18181B),
     muted: Color(0xFF5C5C66),
-    dim: Color(0xFF8C8C96),
+    dim: Color(0xFF70707D),
     accent: Color(0xFF5B4CE2),
     accent2: Color(0xFF4738C9),
     green: Color(0xFF0D9488),
@@ -88,7 +88,7 @@ class KikoNextPalette extends ThemeExtension<KikoNextPalette> {
     tabbar: Color(0xFFFFFFFF),
     mini: Color(0xFFFFFFFF),
     toast: Color(0xFFFFFFFF),
-    border: Color(0xFFE2DFD7),
+    border: Color(0xFFE9E7E0),
   );
 
   @override

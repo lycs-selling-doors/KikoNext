@@ -8,6 +8,7 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
@@ -34,17 +35,25 @@ final class ResumableDownload {
                 String rangeHeader = response.header("Content-Range", "");
                 if (response.code() == 416 && existing > 0) {
                     var range = UNSATISFIED.matcher(rangeHeader);
-                    if (range.matches() && Long.parseLong(range.group(1)) == existing
-                            && (expectedBytes < 0 || existing == expectedBytes)) {
+                    if (existing == expectedBytes && range.matches() && Long.parseLong(range.group(1)) == existing) {
                         progress.update(existing, existing);
                         return;
                     }
-                    throw new IOException("Cannot resume transfer at the saved byte offset");
+                    Files.deleteIfExists(part.toPath());
+                    throw new IOException("Download returned HTTP 416 at the saved byte offset");
                 }
                 if ((response.code() != 200 && response.code() != 206) || response.body() == null) {
                     throw new IOException("Download returned HTTP " + response.code());
                 }
                 long responseBytes = response.body().contentLength();
+                String length = response.header("Content-Length");
+                if (length != null) {
+                    long declared = Long.parseLong(length);
+                    if (declared < 0 || (responseBytes >= 0 && declared != responseBytes)) {
+                        throw new IOException("Download returned a conflicting Content-Length");
+                    }
+                    responseBytes = declared;
+                }
                 long total = responseBytes;
                 if (response.code() == 206) {
                     var range = RANGE.matcher(rangeHeader);
@@ -52,12 +61,13 @@ final class ResumableDownload {
                         throw new IOException("Download returned an unexpected byte range");
                     }
                     long lastByte = Long.parseLong(range.group(2));
-                    responseBytes = lastByte - existing + 1;
+                    long rangeBytes = lastByte - existing + 1;
                     total = "*".equals(range.group(3)) ? -1 : Long.parseLong(range.group(3));
-                    if (responseBytes <= 0 || (total >= 0 && lastByte >= total)
-                            || (response.body().contentLength() >= 0 && response.body().contentLength() != responseBytes)) {
+                    if (rangeBytes <= 0 || (total >= 0 && lastByte >= total)
+                            || (responseBytes >= 0 && responseBytes != rangeBytes)) {
                         throw new IOException("Download returned an invalid byte range length");
                     }
+                    responseBytes = rangeBytes;
                 } else {
                     existing = 0; // The origin ignored Range. Replace the partial file.
                 }
@@ -78,12 +88,15 @@ final class ResumableDownload {
                         progress.update(written, total);
                     }
                 }
-                if ((total >= 0 && written != total) || (responseBytes >= 0 && written - existing != responseBytes)
-                        || written == 0) {
+                if (written == 0 || Files.size(part.toPath()) != written
+                        || (total >= 0 && written != total)
+                        || (responseBytes >= 0 && written - existing != responseBytes)) {
                     throw new IOException("Download ended before the file was complete");
                 }
                 checkpoint.run();
             }
+        } catch (NumberFormatException invalid) {
+            throw new IOException("Invalid download length", invalid);
         } finally {
             active.compareAndSet(call, null);
         }

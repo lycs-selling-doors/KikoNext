@@ -40,7 +40,7 @@ class SettingsSubpageScaffold extends StatelessWidget {
         title: Text(title, style: UiTextStyles.pageTitle),
         actions: appBarActions.isEmpty ? null : appBarActions,
       ),
-      body: body,
+      body: Align(alignment:Alignment.topCenter,child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:780),child:body)),
     );
   }
 }
@@ -84,11 +84,8 @@ Future<bool> confirmAndRestoreSettingsDefaults({
   return true;
 }
 
-typedef SettingsReorderItemBuilder<T> = Widget Function(
-  BuildContext context,
-  T item,
-  int index,
-);
+typedef SettingsReorderItemBuilder<T> =
+    Widget Function(BuildContext context, T item, int index);
 
 class SettingsReorderablePage<T> extends StatelessWidget {
   const SettingsReorderablePage({
@@ -123,10 +120,7 @@ class SettingsReorderablePage<T> extends StatelessWidget {
             icon: Icons.info_outline,
             title: infoTitle,
             margin: const EdgeInsets.all(16),
-            child: Text(
-              infoDescription,
-              style: UiTextStyles.supporting,
-            ),
+            child: Text(infoDescription, style: UiTextStyles.supporting),
           ),
           Expanded(
             child: ReorderableListView.builder(
@@ -216,7 +210,7 @@ class SettingsSectionList extends StatelessWidget {
       child: Column(
         children: [
           for (var index = 0; index < children.length; index++) ...[
-            if (index > 0) const SettingsDivider(),
+            if (index > 0) const Divider(indent: 54, endIndent: 16, height: 1),
             children[index],
           ],
         ],
@@ -318,19 +312,32 @@ class SettingsListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final resolvedIconColor = iconColor ??
+    final resolvedIconColor =
+        iconColor ??
         (enabled ? colorScheme.primary : colorScheme.onSurfaceVariant);
 
     return ListTile(
       enabled: enabled,
       contentPadding: const EdgeInsets.symmetric(horizontal: UiSpacing.large),
-      leading: leading ?? Icon(icon, color: resolvedIconColor, size: iconSize),
-      title: Text(title),
+      leading:
+          leading ??
+          Icon(
+            icon,
+            color:
+                iconColor ??
+                (enabled ? colorScheme.onSurfaceVariant : resolvedIconColor),
+            size: iconSize ?? 21,
+          ),
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
+      ),
       subtitle: subtitle == null
           ? null
           : Text(
               subtitle!,
-              style: subtitleStyle ??
+              style:
+                  subtitleStyle ??
                   (enabled
                       ? null
                       : TextStyle(color: colorScheme.onSurfaceVariant)),
@@ -365,11 +372,8 @@ class SettingsNavigationTile extends StatelessWidget {
       icon: icon,
       title: title,
       subtitle: subtitle,
-      trailing: trailing ??
-          Icon(
-            Icons.arrow_forward_ios,
-            size: trailingIconSize,
-          ),
+      trailing:
+          trailing ?? Icon(Icons.chevron_right_rounded, size: trailingIconSize),
       onTap: onTap,
     );
   }
@@ -407,7 +411,10 @@ class SettingsSwitchTile extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: UiSpacing.large),
       secondary:
           secondary ?? Icon(icon, color: iconColor ?? colorScheme.primary),
-      title: Text(title),
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 15),
+      ),
       subtitle: subtitle == null ? null : Text(subtitle!, style: subtitleStyle),
       value: value,
       onChanged: enabled ? onChanged : null,
@@ -432,8 +439,9 @@ class SettingsDivider extends StatelessWidget {
       thickness: 0.6,
       indent: indent,
       endIndent: endIndent,
-      color:
-          Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45),
+      color: Theme.of(
+        context,
+      ).colorScheme.outlineVariant.withValues(alpha: 0.45),
     );
   }
 }

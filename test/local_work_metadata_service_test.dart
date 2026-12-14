@@ -5,6 +5,13 @@ import 'package:kikoeru_flutter/src/services/local_work_metadata_service.dart';
 
 void main() {
   group('LocalWorkMetadataService', () {
+    test('missing files do not abort a local work scan', () async {
+      final dir = await Directory.systemTemp.createTemp('kiko_scan_');
+      addTearDown(() => dir.delete());
+      const service = LocalWorkMetadataService();
+      expect(await service.fileLength(File('${dir.path}/gone.wav')), isNull);
+    });
+
     test('parses numeric and RJ style work folders', () {
       expect(LocalWorkMetadataService.parseWorkIdFromName('1234'), 1234);
       expect(LocalWorkMetadataService.parseWorkIdFromName('123456'), 123456);

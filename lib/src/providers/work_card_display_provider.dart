@@ -64,9 +64,9 @@ class WorkCardDisplaySettings {
 
   const WorkCardDisplaySettings({
     this.showRating = true,
-    this.showPrice = true,
-    this.showSales = true,
-    this.showReleaseDate = true,
+    this.showPrice = false,
+    this.showSales = false,
+    this.showReleaseDate = false,
     this.showCircle = true,
     this.showDuration = false,
     this.showSubtitleTag = true,
@@ -143,9 +143,9 @@ class WorkCardDisplayNotifier extends StateNotifier<WorkCardDisplaySettings> {
 
       final loadedSettings = WorkCardDisplaySettings(
         showRating: prefs.getBool(_keyRating) ?? true,
-        showPrice: prefs.getBool(_keyPrice) ?? true,
-        showSales: prefs.getBool(_keySales) ?? true,
-        showReleaseDate: prefs.getBool(_keyReleaseDate) ?? true,
+        showPrice: prefs.getBool(_keyPrice) ?? false,
+        showSales: prefs.getBool(_keySales) ?? false,
+        showReleaseDate: prefs.getBool(_keyReleaseDate) ?? false,
         showCircle: prefs.getBool(_keyCircle) ?? true,
         showDuration: prefs.getBool(_keyDuration) ?? false,
         showSubtitleTag: prefs.getBool(_keySubtitleTag) ?? true,

@@ -94,10 +94,13 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
             .callTimeout(120, TimeUnit.SECONDS).retryOnConnectionFailure(false).build();
     private final OkHttpClient health = localhost.newBuilder().callTimeout(2, TimeUnit.SECONDS).build();
     private final AtomicReference<Call> activeRequest = new AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicLong cancellations = new java.util.concurrent.atomic.AtomicLong();
+    private Path stagedHtp;
     private volatile Session session;
     private volatile Probe probe;
     private volatile boolean vadModelReady;
     private volatile CpuTopology.Snapshot topology = new CpuTopology.Snapshot(List.of(), false);
+    private final Object idleLock = new Object();
     private ScheduledFuture<?> idleTask;
     private long idleGeneration;
 
@@ -146,6 +149,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
     }
 
     @Override public synchronized String ensureLoaded(AsrSettingsStore.Settings configuration, Runnable checkpoint) throws IOException {
+        checkpoint = cancellable(checkpoint);
         stopIdleTimer();
         try {
             return load(configuration, checkpoint).backend;
@@ -189,8 +193,8 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         var nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
         var executable = new File(nativeDir, "libllama_asr_cli.so");
         if (!executable.canExecute()) throw new IOException("This build is missing the executable ARM64 runtime");
-        Path htp = stageHtpAssets();
         boolean cpu = "CPU".equals(backend);
+        Path htp = cpu ? null : stageHtpAssets();
         if (!cpu && htp == null) throw new IOException("This build is missing the Hexagon runtime assets");
 
         int port;
@@ -237,6 +241,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
             if (!cpu && current.layers.offloaded() == 0) throw new IOException("HTP0 did not report offloaded layers");
             current.loadMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNs);
             current.ready = true;
+            log.add("INFO", "模型", "已加载 · " + current.backend + " · " + current.loadMs + " ms");
             if (!cpu) {
                 String message = offloadMessage(current.layers);
                 markHtp(true, message);
@@ -252,6 +257,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
 
     private Path stageHtpAssets() throws IOException {
         if (BuildConfig.CPU_ONLY) return null;
+        if (stagedHtp != null) return stagedHtp;
         String[] assets = context.getAssets().list("htp");
         if (assets == null || assets.length == 0) return null;
         Path directory = context.getFilesDir().toPath().resolve("asr-htp");
@@ -265,7 +271,14 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
                 Files.deleteIfExists(temporary);
             }
         }
+        stagedHtp = directory;
         return directory;
+    }
+
+    static boolean healthReady(String backend, Layers layers) throws IOException {
+        if ("CPU".equals(backend) || layers.offloaded() > 0) return true;
+        if (layers.total() > 0) throw new IOException("HTP0 offloaded 0/" + layers.total() + " layers");
+        return false; // The log reader has not seen an offload report yet.
     }
 
     private void waitForHealth(Session current, Runnable checkpoint) throws IOException {
@@ -276,11 +289,21 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
             if (!current.process.isAlive()) {
                 throw new IOException(current.backend + " runtime exited (" + current.process.exitValue() + ")");
             }
-            try (var response = health.newCall(request.build()).execute()) {
-                if (response.isSuccessful() && (current.backend.equals("CPU") || current.layers.offloaded() > 0)) return;
+            Call call = health.newCall(request.build());
+            activeRequest.set(call);
+            boolean healthy = false;
+            try {
+                checkpoint.run();
+                try (var response = call.execute()) {
+                    healthy = response.isSuccessful();
+                }
             } catch (IOException pending) {
                 // The server socket may not yet be listening.
+            } finally {
+                activeRequest.compareAndSet(call, null);
             }
+            checkpoint.run();
+            if (healthy && healthReady(current.backend, current.layers)) return;
             try {
                 Thread.sleep(200);
             } catch (InterruptedException interrupted) {
@@ -304,12 +327,17 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         } catch (IOException ignored) {
             // Process teardown can close the pipe.
         } finally {
-            if (session == current && current.ready && !current.process.isAlive()) publish();
+            try {
+                if (current.process.waitFor(200, TimeUnit.MILLISECONDS) && session == current && current.ready) publish();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
     @Override public synchronized Recognition transcribe(byte[] pcm, AsrSettingsStore.Settings configuration, Runnable checkpoint,
                                         AtomicReference<Call> request, Consumer<String> backend) throws Exception {
+        checkpoint = cancellable(checkpoint);
         stopIdleTimer();
         try {
             Session current = load(configuration, checkpoint);
@@ -373,6 +401,9 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
                     return new Recognition(stripPrefix(raw.toString()), elapsedSeconds(started), !truncated);
                 }
             }
+        } catch (IOException failure) {
+            checkpoint.run(); // Explicit unload must not trigger transport recovery.
+            throw failure;
         } finally {
             owner.compareAndSet(call, null);
             activeRequest.compareAndSet(call, null);
@@ -396,6 +427,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
     }
 
     @Override public synchronized Map<String, Object> selfTest(AsrSettingsStore.Settings configuration, Runnable checkpoint) {
+        checkpoint = cancellable(checkpoint);
         stopIdleTimer();
         Session current = null;
         try {
@@ -419,7 +451,10 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
             String message = "CPU".equals(current.backend) ? "CPU inference verified" : offloadMessage(current.layers);
             return selfTestResult(true, current, message);
         } catch (Exception ex) {
-            if (current != null && "HTP0".equals(current.backend)) markHtp(false, "HTP0 failed the inference self-test");
+            if (!(ex instanceof java.util.concurrent.CancellationException)
+                    && current != null && "HTP0".equals(current.backend)) {
+                markHtp(false, "HTP0 failed the inference self-test");
+            }
             closeSession();
             String message = ex instanceof IOException ? ex.getMessage() : "ASR self-test failed";
             log.add("ERROR", "self-test", message);
@@ -448,7 +483,21 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         publish();
     }
 
+    private Runnable cancellable(Runnable checkpoint) {
+        long generation = cancellations.get();
+        return () -> {
+            checkpoint.run();
+            if (generation != cancellations.get()) throw new java.util.concurrent.CancellationException("Runtime unloaded");
+        };
+    }
+
+    boolean usesModel(String id) {
+        Session current = session;
+        return current != null && current.launch.activeModelId().equals(id);
+    }
+
     void cancelActiveRequest() {
+        cancellations.incrementAndGet();
         Call call = activeRequest.get();
         if (call != null) call.cancel();
     }
@@ -467,6 +516,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         Session old = session;
         if (old == null) return;
         session = null;
+        if (old.ready) log.add("INFO", "模型", "关闭会话 · " + old.backend);
         old.process.destroy();
         try {
             if (!old.process.waitFor(1500, TimeUnit.MILLISECONDS)) {
@@ -480,26 +530,32 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         publish();
     }
 
-    synchronized void refreshIdleTimer() {
-        stopIdleTimer();
-        scheduleIdle();
-    }
+    void refreshIdleTimer() { scheduleIdle(); }
 
     private void stopIdleTimer() {
-        idleGeneration++;
-        if (idleTask != null) idleTask.cancel(false);
-        idleTask = null;
+        synchronized (idleLock) {
+            idleGeneration++;
+            if (idleTask != null) idleTask.cancel(false);
+            idleTask = null;
+        }
     }
 
     private void scheduleIdle() {
-        int minutes = settings.get().idleUnloadMinutes();
-        if (session == null || minutes == 0) return;
-        long generation = idleGeneration;
-        idleTask = timer.schedule(() -> {
-            synchronized (LlamaAsrEngine.this) {
-                if (generation == idleGeneration) unload();
-            }
-        }, minutes, TimeUnit.MINUTES);
+        synchronized (idleLock) {
+            stopIdleTimer();
+            int minutes = settings.get().idleUnloadMinutes();
+            if (session == null || minutes == 0) return;
+            long generation = idleGeneration;
+            idleTask = timer.schedule(() -> {
+                synchronized (this) {
+                    synchronized (idleLock) {
+                        if (generation != idleGeneration) return;
+                    }
+                    log.add("INFO", "模型", "空闲超时 · " + minutes + " 分钟");
+                    unload();
+                }
+            }, minutes, TimeUnit.MINUTES);
+        }
     }
 
     private void publish() { emit.accept(Map.of("type", "runtime_update", "runtime", runtimeInfo())); }

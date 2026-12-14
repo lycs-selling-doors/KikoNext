@@ -17,7 +17,8 @@ class AppTheme {
   @visibleForTesting
   static List<String> iosFontFamilyFallback(Locale locale) {
     if (locale.languageCode == 'zh') {
-      final isTraditional = locale.scriptCode == 'Hant' ||
+      final isTraditional =
+          locale.scriptCode == 'Hant' ||
           locale.countryCode == 'TW' ||
           locale.countryCode == 'HK' ||
           locale.countryCode == 'MO';
@@ -38,36 +39,66 @@ class AppTheme {
       // 使用 Microsoft YaHei 作为主字体，确保中文显示一致
       const fontFamily = 'Microsoft YaHei';
       return const TextTheme(
-        displayLarge:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        displayMedium:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        displaySmall:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        headlineLarge:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        headlineMedium:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        headlineSmall:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        titleLarge:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
-        titleMedium:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
-        titleSmall:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
-        bodyLarge:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        bodyMedium:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        bodySmall:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w400),
-        labelLarge:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
-        labelMedium:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
-        labelSmall:
-            TextStyle(fontFamily: fontFamily, fontWeight: FontWeight.w500),
+        displayLarge: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        displayMedium: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        displaySmall: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        headlineLarge: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        headlineMedium: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        headlineSmall: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        titleLarge: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
+        titleMedium: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
+        titleSmall: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
+        bodyLarge: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        bodyMedium: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        bodySmall: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w400,
+        ),
+        labelLarge: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
+        labelMedium: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
+        labelSmall: TextStyle(
+          fontFamily: fontFamily,
+          fontWeight: FontWeight.w500,
+        ),
       );
     }
     if (Platform.isLinux) {
@@ -83,42 +114,75 @@ class AppTheme {
       ];
       return const TextTheme(
         displayLarge: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         displayMedium: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         displaySmall: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         headlineLarge: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         headlineMedium: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         headlineSmall: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         titleLarge: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
         titleMedium: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
         titleSmall: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
         bodyLarge: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         bodyMedium: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         bodySmall: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w400),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w400,
+        ),
         labelLarge: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
         labelMedium: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
         labelSmall: TextStyle(
-            fontFamilyFallback: fallback, fontWeight: FontWeight.w500),
+          fontFamilyFallback: fallback,
+          fontWeight: FontWeight.w500,
+        ),
       );
     }
     return null;
   }
 
-  static ThemeData lightTheme(ColorScheme? lightDynamic,
-      [ColorSchemeType? themeType, Locale? locale]) {
+  static ThemeData lightTheme(
+    ColorScheme? lightDynamic, [
+    ColorSchemeType? themeType,
+    Locale? locale,
+  ]) {
     final resolvedType = themeType ?? ColorSchemeType.oceanBlue;
     const palette = KikoNextPalette.light;
     final ColorScheme colorScheme;
@@ -132,8 +196,9 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor:
-          resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
+      scaffoldBackgroundColor: resolvedType == ColorSchemeType.oceanBlue
+          ? palette.bg
+          : colorScheme.surface,
       textTheme: _getTextTheme(),
       fontFamilyFallback: _platformFontFamilyFallback(
         locale ?? WidgetsBinding.instance.platformDispatcher.locale,
@@ -144,13 +209,93 @@ class AppTheme {
       hoverColor: colorScheme.primary.withValues(alpha: 0.04),
       dividerColor: palette.border,
       extensions: const [KikoNextPalette.light],
+      dividerTheme: DividerThemeData(
+        color: palette.line,
+        space: 1,
+        thickness: 0.6,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colorScheme.primary,
+        linearTrackColor: palette.surface3,
+        linearMinHeight: 3,
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          iconSize: 22,
+          minimumSize: const Size.square(44),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          elevation: 0,
+          minimumSize: const Size(48, 46),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          side: BorderSide(color: palette.border),
+          minimumSize: const Size(48, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationThemeData(
+        filled: true,
+        fillColor: palette.surface2,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: colorScheme.primary, width: 1.4),
+        ),
+      ),
+      expansionTileTheme: ExpansionTileThemeData(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        iconColor: palette.muted,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      tabBarTheme: TabBarThemeData(
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.label,
+        labelColor: colorScheme.primary,
+        unselectedLabelColor: palette.muted,
+        labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
       appBarTheme: AppBarTheme(
-        centerTitle: true,
+        centerTitle: false,
+        titleSpacing: 16,
+        titleTextStyle: TextStyle(
+          fontSize: 20,
+          color: palette.text,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        backgroundColor:
-            resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
+        backgroundColor: resolvedType == ColorSchemeType.oceanBlue
+            ? palette.bg
+            : colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
         systemOverlayStyle: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
@@ -165,8 +310,8 @@ class AppTheme {
             ? palette.surface
             : colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.all(Radius.circular(14)),
-          side: BorderSide(color: palette.border, width: 1),
+          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          side: BorderSide.none,
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -201,13 +346,30 @@ class AppTheme {
         ),
       ),
       listTileTheme: ListTileThemeData(
+        minLeadingWidth: 22,
+        horizontalTitleGap: 14,
+        minVerticalPadding: 9,
+        iconColor: palette.muted,
+        titleTextStyle: TextStyle(
+          color: palette.text,
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: palette.muted,
+          fontSize: 13,
+          height: 1.4,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
 
-  static ThemeData darkTheme(ColorScheme? darkDynamic,
-      [ColorSchemeType? themeType, Locale? locale]) {
+  static ThemeData darkTheme(
+    ColorScheme? darkDynamic, [
+    ColorSchemeType? themeType,
+    Locale? locale,
+  ]) {
     final resolvedType = themeType ?? ColorSchemeType.oceanBlue;
     const palette = KikoNextPalette.dark;
     final ColorScheme colorScheme;
@@ -221,8 +383,9 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor:
-          resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
+      scaffoldBackgroundColor: resolvedType == ColorSchemeType.oceanBlue
+          ? palette.bg
+          : colorScheme.surface,
       textTheme: _getTextTheme(),
       fontFamilyFallback: _platformFontFamilyFallback(
         locale ?? WidgetsBinding.instance.platformDispatcher.locale,
@@ -233,13 +396,93 @@ class AppTheme {
       hoverColor: colorScheme.primary.withValues(alpha: 0.04),
       dividerColor: palette.border,
       extensions: const [KikoNextPalette.dark],
+      dividerTheme: DividerThemeData(
+        color: palette.line,
+        space: 1,
+        thickness: 0.6,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: colorScheme.primary,
+        linearTrackColor: palette.surface3,
+        linearMinHeight: 3,
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          iconSize: 22,
+          minimumSize: const Size.square(44),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          elevation: 0,
+          minimumSize: const Size(48, 46),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          side: BorderSide(color: palette.border),
+          minimumSize: const Size(48, 44),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationThemeData(
+        filled: true,
+        fillColor: palette.surface2,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: colorScheme.primary, width: 1.4),
+        ),
+      ),
+      expansionTileTheme: ExpansionTileThemeData(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        iconColor: palette.muted,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      tabBarTheme: TabBarThemeData(
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.label,
+        labelColor: colorScheme.primary,
+        unselectedLabelColor: palette.muted,
+        labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
       appBarTheme: AppBarTheme(
-        centerTitle: true,
+        centerTitle: false,
+        titleSpacing: 16,
+        titleTextStyle: TextStyle(
+          fontSize: 20,
+          color: palette.text,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        backgroundColor:
-            resolvedType == ColorSchemeType.oceanBlue ? palette.bg : colorScheme.surface,
+        backgroundColor: resolvedType == ColorSchemeType.oceanBlue
+            ? palette.bg
+            : colorScheme.surface,
         foregroundColor: colorScheme.onSurface,
         systemOverlayStyle: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
@@ -254,8 +497,8 @@ class AppTheme {
             ? palette.surface
             : colorScheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.all(Radius.circular(14)),
-          side: BorderSide(color: palette.border, width: 1),
+          borderRadius: const BorderRadius.all(Radius.circular(18)),
+          side: BorderSide.none,
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -290,6 +533,20 @@ class AppTheme {
         ),
       ),
       listTileTheme: ListTileThemeData(
+        minLeadingWidth: 22,
+        horizontalTitleGap: 14,
+        minVerticalPadding: 9,
+        iconColor: palette.muted,
+        titleTextStyle: TextStyle(
+          color: palette.text,
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
+        subtitleTextStyle: TextStyle(
+          color: palette.muted,
+          fontSize: 13,
+          height: 1.4,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );

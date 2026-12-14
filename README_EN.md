@@ -1,134 +1,56 @@
-<div align="center">
-  <img src="assets/icons/app_icon_opaque.png" alt="KikoFlu" width="120" height="120">
+# KikoNext
 
-  # KikoFlu
+[简体中文](README.md) | English | [日本語](README_JA.md)
 
-  English | [日本語](README_JA.md) | [简体中文](README.md)
-  
-  A cross-platform doujin voice client. Supports self-hosted Kikoeru servers and online services.
+[![Platform](https://img.shields.io/badge/Platform-Android%20arm64--v8a-3DDC84?logo=android)](https://github.com/lycs-selling-doors/KikoNext/releases)
+[![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-  [![Flutter](https://img.shields.io/badge/Flutter-3.0+-02569B?logo=flutter)](https://flutter.dev)
-  [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](#)
-  [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+**KikoNext** (`v0.2.0`) is an Android-only (`arm64-v8a`) ASMR client forked from the upstream open-source project **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)**, combining an original flat "Acoustic Studio" UI redesign with on-device Japanese ASMR speech recognition and live streaming subtitle translation.
 
-
-</div>
-
-<div align="center">
-  <img src="screenshots/8.png" width="900" alt="KikoFlu Screenshot">
-</div>
-
-## Features
-
-### 🎵 Media Playback
-- Background playback with automatic caching
-- Persistent Mini Player item and playback position
-- Playback speed control
-- Loop (single / list) and shuffle modes
-- Global audio gain with attenuation and amplification
-- Audio haptics (Beta): mobile devices vibrate based on audio characteristics
-- Multi-format support: audio, video, text, images, PDF, etc.
-- Full or selective download with concurrent download management
-- Offline download search and sorting
-- Local imported work metadata recognition
-
-### 📝 Subtitle System
-- Automatic subtitle loading
-- Subtitle import, editing, and timing adjustment
-- Supports `.vtt`, `.srt`, `.lrc`, `.txt`, `.ass`, `.ssa`, `.sub`, `.idx`, `.sbv`, `.dfxp`, and `.ttml`
-- Real-time subtitle / lyric translation during playback
-- Translate subtitles for the current playback directly in the player, with immediate display and saving when complete
-- Fullscreen lyrics / subtitle display
-- Subtitle library (SQLite indexed, fast search)
-- Custom save directory with cross-drive copy support
-
-### 🎨 Interface
-- Full platform support (Android / iOS / Windows / macOS / Linux)
-- Material Design 3
-- Liquid Glass navigation and Mini Player, enabled by default on Apple 26+ platforms with a compatible fallback elsewhere
-- Landscape mode support
-- Light and dark theme
-- Title, file directory, and text file translation
-- Automatic tag translation (Chinese / English / Japanese)
-- Privacy mode
-- Rating system
-- Recommendations
-
-### 🔍 Search
-- Advanced search with multi-tag / exclude-tag support
-- Multi-dimensional filtering (tags, rating, release date, etc.)
-- Detailed work information display
-
-### 🌐 Internationalization
-- 简体中文 / 繁體中文 / English / 日本語 / Русский
-- Multi-format, multilingual translation support
-
-### ⚙️ Settings
-- Multi-account support
-- Custom server address ([Guide](https://github.com/pa-jesusf/KikoFlu/wiki/%E4%BD%BF%E7%94%A8%E8%87%AA%E5%BB%BA%E5%90%8E%E7%AB%AF%E6%9C%8D%E5%8A%A1%E5%99%A8)) with connection latency testing
-- Cache size limit and cleanup strategy
-- Theme and color scheme customization
-- Separate translation target language setting, with custom target languages in LLM mode
-- Playback settings for subtitle-library priority, preferred audio format, preloading, and audio gain
-- Extensive UI customization options
-- In-app log system (with export)
-- Update checker
-
-### 📝 Floating Lyrics
-- Available on Android, iOS, Windows, macOS, and Linux
-- Android supports lock / unlock and touch passthrough; desktop platforms support click-through mode
-- iOS uses system Picture in Picture for floating lyrics
+> **Upstream Attribution, License & Non-Commercial Notice**
+> - This project is derived from **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** and is licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**. Huge thanks to the upstream author and all contributors.
+> - This is a **non-commercial**, personal open-source project intended strictly for technical learning, research, and personal use. **It does not provide any audio content or paid services and is not intended for commercial use.** When connecting to third-party/self-hosted servers or external LLM APIs, please comply with local laws, service terms, and copyright regulations.
 
 ---
 
-## Download
+## Highlights
 
-Go to [Releases](https://github.com/pa-jesusf/KikoFlu/releases/latest) for the latest version.
+- **Acoustic Studio Flat UI & Player Enhancements**: 4-Tab layout (`Discover` / `Transcribe` / `Library` / `Settings`), first-run onboarding, dynamic cover color, fine loudness gain (`-12` to `+12 dB`), unified live/archive/local subtitles across Fullscreen Player, MiniPlayer, and Floating Lyrics, plus live lyric search while transcribing.
+- **Persistent Local Subtitles Excluded from Cache**: Subtitle library files, live transcription archives, and locally saved online subtitles are stored persistently outside the app cache directory—never counted in cache size and never wiped by cache cleanup.
+- **On-Device ASMR ASR & Live Translation**: 16 kHz anti-aliased stereo decoding + 50 Hz Stereo PCEN + bundled **AsmrTinyCrnn V3 R18** ONNX VAD; `llama.cpp b12470` (Snapdragon Hexagon `HTP0` offload + CPU fallback) and ONNX / `Transcribe 2 Nano` local bundle import; rolling 30 s window live subtitles with model reuse across windows, streaming DeepSeek proofreading & Chinese translation, reference script matching (UTF-8 / Shift_JIS / GBK), and VTT export.
+- **Security & Compact APKs**: Android Keystore AES-256-GCM encryption for API keys, auth tokens, and cookies (with automatic migration from legacy plaintext); strict same-origin credential checks; stripped native libraries + R8 minification reducing the release APK from ~185 MiB to **~48.8 MiB**.
 
-Platforms: Android (universal / arm64-v8a), iOS (unsigned IPA), Windows (installer / portable), macOS (DMG), Linux (x64 / arm64)
+---
 
-### AltStore / SideStore
+## Build Flavors (Android `arm64-v8a`)
 
-iOS users can add the KikoFlu source to AltStore or SideStore for easy installation and updates:
-
-**Source URL:** `https://raw.githubusercontent.com/pa-jesusf/KikoFlu/main/altstore-source.json`
+| Flavor | Target Devices | Inference Runtime | Package ID |
+| --- | --- | --- | --- |
+| `snapdragon` | Qualcomm Snapdragon `arm64-v8a` devices | `llama.cpp b12470` Snapdragon runtime (Hexagon `HTP0` + CPU fallback) & `onnxruntime-android:1.29.0` | `com.kikonext.app` |
+| `cpu` | Universal Android `arm64-v8a` devices | `llama.cpp b12470` CPU runtime & `onnxruntime-android:1.29.0` | `com.kikonext.app` |
 
 ---
 
 ## Build from Source
 
-### Requirements
-- Flutter SDK 3.0+
-- Dart SDK 3.0+
-
-```bash
-git clone https://github.com/pa-jesusf/KikoFlu.git
-cd KikoFlu
+```powershell
+.\Stage-PinnedRuntime.ps1 -Variant all
 flutter pub get
+flutter gen-l10n
+cd android
+.\gradlew.bat :app:verifyPinnedRuntime :app:verifyPinnedCpuRuntime :app:testSnapdragonDebugUnitTest :app:testCpuDebugUnitTest
+cd ..
+flutter build apk --release --flavor snapdragon --target-platform android-arm64
+flutter build apk --release --flavor cpu --target-platform android-arm64
 ```
-
-### Build Commands
-
-| Platform | Command |
-|----------|---------|
-| Android | `flutter build apk --release --split-per-abi` |
-| Windows | `flutter build windows --release` |
-| macOS | `flutter build macos --release` |
-| Linux | `flutter build linux --release` |
-| iOS | `./build_ios_xcode.sh` |
 
 ---
 
-## Related Projects
+## Credits & License
 
-- [Kikoeru](https://github.com/Number178/kikoeru-express) — Self-hosted backend server
-- [asmr.one](https://www.asmr.one) — Online service
+- **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** — Upstream cross-platform doujin audio client (GPL-3.0)
+- **AsmrSegmenter (`AsmrTinyCrnn V3 R18`)** — 50 Hz Stereo PCEN ASMR VAD model
+- **[Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)** / **`Qwen3-ASR-0.6B-JA-Anime-Galgame`** — Japanese anime/galgame ASR model
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** (`b12470`) & **ONNX Runtime (`1.29.0`)**
 
-## License
-
-[GPL-3.0 License](LICENSE)
-
-## Contact
-
-- **Bug Reports**: [Issues](https://github.com/pa-jesusf/KikoFlu/issues)
-- **Community**: [Telegram](https://t.me/+PrkiN-pZrXs4ZTU1)
+Licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**. See [LICENSE](LICENSE) for full terms.

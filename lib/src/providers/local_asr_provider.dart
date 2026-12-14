@@ -7,12 +7,57 @@ import 'package:path/path.dart' as p;
 import '../models/audio_track.dart';
 import '../models/local_asr_models.dart';
 import '../models/work.dart';
+import '../services/cache_service.dart';
+import '../services/storage_service.dart';
 import '../services/local_asr_service.dart';
 import '../services/subtitle_library_service.dart';
 import '../utils/local_file_url.dart';
 import 'audio_provider.dart';
 import 'auth_provider.dart';
 import 'lyric_provider.dart';
+
+Map<String, String>? asrHeaders(Uri? uri, AuthState auth) {
+  final host = Uri.tryParse(auth.host ?? '');
+  if (uri == null ||
+      host == null ||
+      uri.host.isEmpty ||
+      (uri.scheme != 'https' && uri.scheme != 'http') ||
+      uri.scheme != host.scheme ||
+      uri.host != host.host ||
+      uri.port != host.port) {
+    return null;
+  }
+  final headers = {
+    ...StorageService.serverCookieHeaders,
+    if (auth.token?.isNotEmpty == true) 'Authorization': 'Bearer ${auth.token}',
+  };
+  return headers.isEmpty ? null : headers;
+}
+
+// Use the same identity as WorkAudioCollector for hashless local files.
+String _asrTrackId(AudioTrack track) {
+  if (track.hash?.isNotEmpty == true || track.id != track.title) {
+    return track.id;
+  }
+  final root = track.subtitleWorkDirPath;
+  final file = track.sourcePath ?? LocalFileUrl.pathFromUrl(track.url);
+  if (root == null || file == null || !p.isWithin(root, file)) {
+    return track.id;
+  }
+  return 'local:${p.relative(file, from: root).replaceAll('\\', '/')}';
+}
+
+typedef _TrackKey = (String?, String);
+
+_TrackKey _trackKey(AudioTrack track, {int? workId}) {
+  final id = track.workId ?? workId;
+  final label = id == null ? null : LocalAsrService.formatWorkFolderId(id);
+  return (label, _asrTrackId(track));
+}
+
+extension _JobIdentity on LocalAsrJob {
+  bool matches(_TrackKey key) => trackId.isNotEmpty && (workId, trackId) == key;
+}
 
 class LocalAsrState {
   const LocalAsrState({
@@ -52,11 +97,33 @@ class LocalAsrState {
     return null;
   }
 
-  LocalAsrJob? jobForTrack(String trackId) {
+  LocalAsrJob? jobForTrack(AudioTrack track) {
+    final key = _trackKey(track);
     for (final job in jobs) {
-      if (job.trackId == trackId) return job;
+      if (job.matches(key)) return job;
     }
     return null;
+  }
+
+  LocalAsrState withSegment(LocalAsrSegmentEvent segment) {
+    final previous = liveSegmentsByJob[segment.jobId] ?? const [];
+    return copyWith(liveSegmentsByJob: {
+      ...liveSegmentsByJob,
+      segment.jobId: [
+        ...previous.skip(previous.length > 2 ? previous.length - 2 : 0),
+        segment,
+      ],
+    });
+  }
+
+  LocalAsrState withJobs(List<LocalAsrJob> remaining) {
+    final ids = remaining.map((job) => job.jobId).toSet();
+    return copyWith(
+      jobs: remaining,
+      liveSegmentsByJob: Map.of(liveSegmentsByJob)
+        ..removeWhere((id, _) => !ids.contains(id)),
+      clearError: true,
+    );
   }
 
   LocalAsrState copyWith({
@@ -123,11 +190,10 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
       if (!mounted) return;
       final settings = results[2] as LocalAsrSettings;
       final jobs = results[3] as List<LocalAsrJob>;
-      state = state.copyWith(
+      state = state.withJobs(jobs).copyWith(
         runtimeInfo: results[0] as LocalAsrRuntimeInfo,
         modelStatus: results[1] as LocalAsrModelStatus,
         settings: settings,
-        jobs: jobs,
         logs: results[4] as List<LocalAsrLogEntry>,
         isLoading: false,
         clearError: true,
@@ -166,13 +232,7 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
         }
         break;
       case 'segment_emitted':
-        final seg = LocalAsrSegmentEvent.fromMap(event);
-        final nextMap =
-            Map<String, List<LocalAsrSegmentEvent>>.from(state.liveSegmentsByJob);
-        final list = List<LocalAsrSegmentEvent>.from(nextMap[seg.jobId] ?? const []);
-        list.add(seg);
-        nextMap[seg.jobId] = list;
-        state = state.copyWith(liveSegmentsByJob: nextMap);
+        state = state.withSegment(LocalAsrSegmentEvent.fromMap(event));
         break;
       case 'download_update':
         final rawStatus = event['status'];
@@ -245,14 +305,15 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
       } catch (_) {}
     }
 
+    if (!await File(subtitlePath).exists() || !mounted) return;
     final currentTrack = ref.read(currentTrackProvider).valueOrNull;
-    if (currentTrack != null &&
-        (currentTrack.id == job.trackId || currentTrack.title == job.trackTitle)) {
-      if (await File(subtitlePath).exists()) {
-        await ref
-            .read(lyricControllerProvider.notifier)
-            .loadLyricFromLocalFile(subtitlePath);
-      }
+    if (currentTrack == null || !job.matches(_trackKey(currentTrack))) return;
+    try {
+      await ref
+          .read(lyricControllerProvider.notifier)
+          .loadLyricFromLocalFile(subtitlePath);
+    } catch (error) {
+      if (mounted) state = state.copyWith(errorMessage: error.toString());
     }
   }
 
@@ -426,14 +487,17 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     try {
       final remaining = await _service.clearFinishedJobs();
       if (mounted) {
-        state = state.copyWith(jobs: remaining, clearError: true);
+        state = state.withJobs(remaining);
+        final ids = remaining.map((job) => job.jobId).toSet();
+        _handledCompletions.retainAll(ids);
+        _syncedCompletedJobs.retainAll(ids);
       }
     } catch (e) {
       if (mounted) state = state.copyWith(errorMessage: e.toString());
     }
   }
 
-  final _batchTracksInFlight = <(int?, String)>{};
+  final _batchTracksInFlight = <_TrackKey>{};
 
   Future<int> enqueueTracksBatch(
     List<({AudioTrack track, Work? work, String? outputBaseName})> items,
@@ -441,16 +505,9 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     var count = 0;
     Object? failure;
     for (final item in items) {
-      final workId = item.track.workId ?? item.work?.id;
-      final workLabel = workId == null
-          ? null
-          : LocalAsrService.formatWorkFolderId(workId);
-      final key = (workId, item.track.id);
+      final key = _trackKey(item.track, workId: item.work?.id);
       if (state.jobs.any(
-            (job) =>
-                job.trackId == item.track.id &&
-                job.workId == workLabel &&
-                (job.isActive || job.isPaused),
+            (job) => job.matches(key) && (job.isActive || job.isPaused),
           ) ||
           !_batchTracksInFlight.add(key)) {
         continue;
@@ -481,23 +538,25 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     String? outputBaseNameOverride,
   }) async {
     final workId = track.workId ?? work?.id;
-    final workIdLabel = workId != null
-        ? LocalAsrService.formatWorkFolderId(workId)
-        : null;
+    final (workIdLabel, trackId) = _trackKey(track, workId: workId);
     final target = await LocalAsrService.resolveSubtitleOutputTarget(
       workId: workId,
       trackTitle: track.title,
     );
 
-    final isLocal =
-        LocalFileUrl.isLocalFileUrl(track.url) || File(track.url).existsSync();
-    final sourcePathOrUrl = isLocal
-        ? (LocalFileUrl.pathFromUrl(track.url) ?? track.url)
-        : track.url;
-    final auth = ref.read(authProvider);
-    final headers = <String, String>{};
-    if (!isLocal && (auth.token?.isNotEmpty ?? false)) {
-      headers['Authorization'] = 'Bearer ${auth.token}';
+    final uri = Uri.tryParse(track.url);
+    var path = LocalFileUrl.pathFromUrl(track.url);
+    if (path == null &&
+        uri?.scheme != 'http' &&
+        uri?.scheme != 'https' &&
+        await File(track.url).exists()) {
+      path = track.url;
+    }
+    if (path == null && track.hash?.isNotEmpty == true) {
+      path = await CacheService.getCachedAudioFile(track.hash!);
+    }
+    if (path == null && uri?.path.toLowerCase().endsWith('.m3u8') == true) {
+      throw UnsupportedError('暂不支持 HLS，请下载后使用');
     }
 
     final jobId =
@@ -505,11 +564,11 @@ class LocalAsrNotifier extends StateNotifier<LocalAsrState> {
     final job = await _service.enqueueTranscription(
       jobId: jobId,
       workId: workIdLabel,
-      trackId: track.id,
+      trackId: trackId,
       trackTitle: track.title,
-      sourceType: isLocal ? 'file' : 'url',
-      sourcePathOrUrl: sourcePathOrUrl,
-      headers: headers.isEmpty ? null : headers,
+      sourceType: path == null ? 'url' : 'file',
+      sourcePathOrUrl: path ?? track.url,
+      headers: path == null ? asrHeaders(uri, ref.read(authProvider)) : null,
       outputDir: target.outputDir,
       outputBaseName: target.outputBaseName,
       outputBaseNameOverride: outputBaseNameOverride,

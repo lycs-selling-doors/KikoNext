@@ -9,6 +9,8 @@ import '../models/audio_gain_settings.dart';
 import '../models/audio_tap_playlist_mode.dart';
 import '../models/llm_api_protocol.dart';
 import '../models/sort_options.dart';
+import '../services/secure_storage_service.dart';
+import '../services/storage_service.dart';
 import '../utils/age_rating.dart';
 import '../utils/persistent_enum_preference.dart';
 
@@ -367,7 +369,11 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
   static const String _prefix = 'llm_settings_';
   static const String apiUrlPreferenceKey = '${_prefix}api_url';
   static const String apiProtocolPreferenceKey = '${_prefix}api_protocol';
-  static const String apiKeyPreferenceKey = '${_prefix}api_key';
+  static const String apiKeyPreferenceKey = SecureStorageService.apiKey;
+
+  static Future<String> loadApiKey(SharedPreferences prefs) async =>
+      await SecureStorageService.migrateFromPrefs(prefs, apiKeyPreferenceKey) ??
+      '';
   static const String modelPreferenceKey = '${_prefix}model';
   static const String promptPreferenceKey = '${_prefix}prompt';
   static const String concurrencyPreferenceKey = '${_prefix}concurrency';
@@ -376,17 +382,44 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
 
   bool _changedLocally = false;
   bool _settingsLoaded = false;
+  late final Future<void> _loadFuture;
 
   bool get isLoaded => _settingsLoaded;
 
-  LLMSettingsNotifier() : super(const LLMSettings()) {
-    _loadSettings();
+  Future<void> ensureLoaded() => _loadFuture;
+
+  static LLMSettings _initialFromStorage() {
+    if (!StorageService.isInitialized) return const LLMSettings();
+    const defaults = LLMSettings();
+    final savedApiUrl =
+        StorageService.getString(apiUrlPreferenceKey) ?? defaults.apiUrl;
+    final apiProtocol = LLMApiProtocol.fromPreference(
+      StorageService.getString(apiProtocolPreferenceKey),
+      apiUrl: savedApiUrl,
+    );
+    return LLMSettings(
+      apiUrl: LLMApiProtocol.baseUrlFrom(savedApiUrl),
+      apiProtocol: apiProtocol,
+      apiKey: StorageService.getString(apiKeyPreferenceKey) ?? '',
+      model: StorageService.getString(modelPreferenceKey) ?? defaults.model,
+      prompt: StorageService.getString(promptPreferenceKey) ?? defaults.prompt,
+      concurrency: LLMSettings.normalizeConcurrency(
+        StorageService.getInt(concurrencyPreferenceKey),
+      ),
+      thinkingEffort: LLMThinkingEffort.fromPreference(
+        StorageService.getString(thinkingEffortPreferenceKey),
+      ),
+    );
+  }
+
+  LLMSettingsNotifier() : super(_initialFromStorage()) {
+    _loadFuture = _loadSettings();
   }
 
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      _settingsLoaded = true;
+      final apiKey = await loadApiKey(prefs);
       if (!mounted || _changedLocally) return;
       final savedApiUrl = prefs.getString(apiUrlPreferenceKey) ?? state.apiUrl;
       final apiProtocol = LLMApiProtocol.fromPreference(
@@ -396,7 +429,7 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
       state = LLMSettings(
         apiUrl: LLMApiProtocol.baseUrlFrom(savedApiUrl),
         apiProtocol: apiProtocol,
-        apiKey: prefs.getString(apiKeyPreferenceKey) ?? state.apiKey,
+        apiKey: apiKey,
         model: prefs.getString(modelPreferenceKey) ?? state.model,
         prompt: prefs.getString(promptPreferenceKey) ?? state.prompt,
         concurrency: LLMSettings.normalizeConcurrency(
@@ -427,7 +460,9 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
         apiProtocolPreferenceKey,
         normalizedSettings.apiProtocol.preferenceValue,
       );
-      await prefs.setString(apiKeyPreferenceKey, normalizedSettings.apiKey);
+      await SecureStorageService(
+        prefs,
+      ).write(apiKeyPreferenceKey, normalizedSettings.apiKey);
       await prefs.setString(modelPreferenceKey, normalizedSettings.model);
       await prefs.setString(promptPreferenceKey, normalizedSettings.prompt);
       await prefs.setInt(

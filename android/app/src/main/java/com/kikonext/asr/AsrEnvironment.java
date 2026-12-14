@@ -38,7 +38,7 @@ final class AsrEnvironment {
     private AsrEnvironment(Context context) {
         settings = new AsrSettingsStore(context);
         log = new AsrRuntimeLog(this::emit);
-        models = new AsrModelManager(context, http, settings, this::emit);
+        models = new AsrModelManager(context, http, settings, log, this::emit);
         engine = new LlamaAsrEngine(context, models, settings, log, ignored -> publishRuntime());
         onnx = new OnnxAsrEngine(models, settings, log, ignored -> publishRuntime());
         jobs = new LocalAsrService.Queue(context, this);
@@ -48,7 +48,19 @@ final class AsrEnvironment {
         });
     }
 
+    // Hold from selection through the complete clip, including transport recovery.
+    final Object runtimeLock = new Object();
+    final Object vadLock = new Object();
+    private V3CrnnVad vad;
+    private String vadPath;
+
+    boolean usesModel(String id) {
+        return id == null || id.equals(settings.get().activeModelId()) || engine.usesModel(id)
+                || id.equals(onnx.runtimeInfo().get("activeModelId"));
+    }
+
     AsrInferenceBackend backend(AsrSettingsStore.Settings configuration) {
+        assert Thread.holdsLock(runtimeLock);
         if ("onnx".equals(models.activeModel(configuration.activeModelId()).format())) {
             if (Boolean.TRUE.equals(engine.runtimeInfo().get("modelLoaded"))) engine.unload();
             return onnx;
@@ -78,9 +90,24 @@ final class AsrEnvironment {
 
     void publishRuntime() { emit(Map.of("type", "runtime_update", "runtime", runtimeInfo())); }
 
+    void validateNano(AsrModelManager.ModelFiles files) throws IOException {
+        synchronized (runtimeLock) {
+            unloadRuntime();
+            try (var test = new NanoTranscriber(files, 1)) {
+                test.recognize(new byte[32000], () -> {});
+            } catch (ai.onnxruntime.OrtException | RuntimeException invalid) {
+                throw new AsrModelManager.ImportError("INVALID_FILE", "Incompatible Nano encoder or decoder");
+            }
+        }
+    }
+
     void unloadRuntime() {
-        engine.unload();
-        onnx.unload();
+        engine.cancelActiveRequest();
+        synchronized (runtimeLock) {
+            engine.unload();
+            onnx.unload();
+            invalidateVad();
+        }
     }
 
     void refreshIdleTimers() {
@@ -88,8 +115,29 @@ final class AsrEnvironment {
         onnx.refreshIdleTimer();
     }
 
-    V3CrnnVad openVad(android.content.res.AssetManager assets) throws IOException, ai.onnxruntime.OrtException {
+    void invalidateVad() {
+        synchronized (vadLock) {
+            if (vad == null) return;
+            try { vad.close(); }
+            catch (ai.onnxruntime.OrtException failure) { log.add("WARN", "VAD", "Could not close VAD"); }
+            vad = null;
+        }
+    }
+
+    V3CrnnVad windowVad(android.content.res.AssetManager assets) throws IOException, ai.onnxruntime.OrtException {
+        assert Thread.holdsLock(vadLock);
         String path = settings.get().customVadPath();
+        if (!java.util.Objects.equals(path, vadPath)) invalidateVad();
+        if (vad == null) {
+            vad = openVad(assets, path);
+            vadPath = path;
+        }
+        vad.resetState();
+        return vad;
+    }
+
+    private V3CrnnVad openVad(android.content.res.AssetManager assets, String path)
+            throws IOException, ai.onnxruntime.OrtException {
         if (path != null) {
             try { return V3CrnnVad.fromFile(new File(path)); }
             catch (IOException | ai.onnxruntime.OrtException | RuntimeException failure) {

@@ -102,6 +102,10 @@ class SubtitleDirectoryPicker(
                 val copyResult = copyTreeToCache(treeUri, request.allowedExtensions)
                 val token = UUID.randomUUID().toString()
                 activity.runOnUiThread {
+                    if (pendingRequest !== request) {
+                        deleteRoots(listOf(copyResult.root))
+                        return@runOnUiThread
+                    }
                     temporaryRoots[token] = copyResult.root
                     pendingRequest = null
                     request.result.success(
@@ -115,6 +119,7 @@ class SubtitleDirectoryPicker(
                 }
             } catch (error: Exception) {
                 activity.runOnUiThread {
+                    if (pendingRequest !== request) return@runOnUiThread
                     pendingRequest = null
                     request.result.error("directory_read_failed", error.message, null)
                 }
@@ -294,7 +299,15 @@ class SubtitleDirectoryPicker(
         }
     }
 
+    private fun deleteRoots(roots: List<File>) {
+        if (roots.isNotEmpty()) Thread({
+            roots.forEach { it.deleteRecursively() }
+        }, "subtitle-directory-dispose").start()
+    }
+
     fun dispose() {
+        deleteRoots(temporaryRoots.values.toList())
+        temporaryRoots.clear()
         channel.setMethodCallHandler(null)
         pendingRequest = null
     }

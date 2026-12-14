@@ -44,6 +44,20 @@ public class SubtitleWriterTest {
         }
     }
 
+    @Test public void fallsBackWhenMovingAcrossFileSystemProviders() throws Exception {
+        var archive = temporary.getRoot().toPath().resolve("external.zip");
+        var source = temporary.newFile("subtitle.tmp").toPath();
+        Files.write(source, "new".getBytes(StandardCharsets.UTF_8));
+        try (var zip = java.nio.file.FileSystems.newFileSystem(
+                java.net.URI.create("jar:" + archive.toUri()), java.util.Map.of("create", "true"))) {
+            var target = zip.getPath("/subtitle.lrc");
+            Files.write(target, "old".getBytes(StandardCharsets.UTF_8));
+            SubtitleWriter.replace(source, target);
+            assertEquals("new", readUtf8(target));
+            assertFalse(Files.exists(source));
+        }
+    }
+
     private static String readUtf8(Path path) throws IOException {
         return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
     }

@@ -107,7 +107,7 @@ jobs:
                   base_names = {os.path.basename(n) for n in sos}
                   for req in ('libflutter.so', 'libapp.so', 'libonnxruntime.so', 'libonnxruntime4j_jni.so', 'libllama_asr_cli.so'):
                       assert req in base_names, f'{flavor}: missing {req}'
-                  assert ('libQnnHtp.so' in base_names) == (flavor == 'snapdragon'), f'{flavor}: QNN mismatch'
+                  assert 'libQnnHtp.so' not in base_names, f'{flavor}: unexpected unused QNN library'
                   assert ('libggml-hexagon.so' in base_names) == (flavor == 'snapdragon'), f'{flavor}: Hexagon mismatch'
               print(f'Verified {apk_path}: sha256={apk_sha}')
           with open('dist/SHA256SUMS.txt', 'w', encoding='utf-8') as f:

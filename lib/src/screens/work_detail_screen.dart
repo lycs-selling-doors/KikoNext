@@ -642,8 +642,8 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                 child: Hero(
                   tag: effectiveHeroTag,
                   child: Container(
-                    width: 108,
-                    height: 108,
+                    width: 112,
+                    height: 112,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: p.border, width: 1),
@@ -813,7 +813,7 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                     color: _currentProgress != null ? p.accent : Colors.white,
                   ),
                   label: Text(
-                    _currentProgress != null ? '已标记收听' : '收藏 / 标记',
+                    _currentProgress != null ? '已标记收听' : '收藏',
                     style: const TextStyle(
                         fontSize: 13, fontWeight: FontWeight.w700),
                   ),
@@ -870,7 +870,7 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
           ),
 
           Text(
-            '曲目列表 (文件夹结构)',
+            '曲目',
             style: TextStyle(
               color: p.muted,
               fontSize: 13,
@@ -910,12 +910,9 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
           width: 44,
           height: 44,
           decoration: BoxDecoration(
-            color: active ? p.accent.withValues(alpha: 0.14) : p.surface,
+            color: active ? p.accent.withValues(alpha: 0.12) : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: active ? p.accent : p.border,
-              width: 1,
-            ),
+
           ),
           child: Icon(
             icon,

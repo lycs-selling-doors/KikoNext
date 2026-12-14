@@ -14,8 +14,8 @@ abstract final class UiSpacing {
 }
 
 abstract final class UiRadii {
-  static const double tag = 4;
-  static const double control = 8;
+  static const double tag = 6;
+  static const double control = 12;
   static const double list = 12;
   static const double card = 16;
   static const double capsule = 20;
@@ -37,7 +37,7 @@ abstract final class UiIconSize {
 /// Text roles for ordinary controls. Colors and font families remain inherited
 /// from the surrounding theme, so using these does not alter material styling.
 abstract final class UiTextStyles {
-  static const TextStyle pageTitle = TextStyle(fontSize: 18);
+  static const TextStyle pageTitle = TextStyle(fontSize: 20,fontWeight:FontWeight.w700,letterSpacing:-0.35);
   static const TextStyle supporting = TextStyle(fontSize: 12, height: 1.5);
   static const TextStyle filterChipLabel = TextStyle(fontSize: 12);
 }

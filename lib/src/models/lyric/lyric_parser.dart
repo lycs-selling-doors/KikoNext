@@ -48,19 +48,29 @@ class LyricParser {
     return TtmlLyricParser.parse(content);
   }
 
+  /// Lines are sorted by finalizeLyrics. Equal timestamps select the last cue.
+  static int indexAt(List<LyricLine> lyrics, Duration position) {
+    var low = 0;
+    var high = lyrics.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (lyrics[mid].startTime <= position) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low - 1;
+  }
+
   static String? getCurrentLyric(List<LyricLine> lyrics, Duration position) {
-    for (int i = 0; i < lyrics.length; i++) {
-      final lyric = lyrics[i];
-      if (position >= lyric.startTime && position < lyric.endTime) {
-        return lyric.text;
-      }
-      if (i < lyrics.length - 1) {
-        final nextLyric = lyrics[i + 1];
-        if (position >= lyric.endTime && position < nextLyric.startTime) {
-          final gap = nextLyric.startTime - lyric.endTime;
-          return gap < const Duration(seconds: 1) ? lyric.text : null;
-        }
-      }
+    final index = indexAt(lyrics, position);
+    if (index < 0) return null;
+    final lyric = lyrics[index];
+    if (position < lyric.endTime) return lyric.text;
+    if (index + 1 < lyrics.length &&
+        lyrics[index + 1].startTime - lyric.endTime < const Duration(seconds: 1)) {
+      return lyric.text;
     }
     return null;
   }

@@ -31,9 +31,11 @@ class LLMTranslator {
         prefs.getString(LLMSettingsNotifier.apiProtocolPreferenceKey),
         apiUrl: savedApiUrl,
       );
+      if (!isAllowedLlmEndpoint(Uri.tryParse(savedApiUrl))) {
+        throw const FormatException('Invalid or insecure LLM endpoint');
+      }
       final apiUrl = apiProtocol.resolveEndpoint(savedApiUrl);
-      final apiKey =
-          prefs.getString(LLMSettingsNotifier.apiKeyPreferenceKey) ?? '';
+      final apiKey = await LLMSettingsNotifier.loadApiKey(prefs);
       final model =
           prefs.getString(LLMSettingsNotifier.modelPreferenceKey) ??
           const LLMSettings().model;

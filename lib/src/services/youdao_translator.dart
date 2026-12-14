@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'log_service.dart';
 
 class YoudaoTranslator {
   final Dio _dio = Dio();
@@ -72,14 +71,15 @@ class YoudaoTranslator {
               }
             }
           }
-          return sb.toString();
+          final result = sb.toString();
+          if (result.trim().isNotEmpty) return result;
         }
       }
-      return text;
-    } catch (e) {
-      logOutput('Youdao translation error: $e');
-      return text;
+    } catch (_) {
+      // Keep request URLs and subtitle data out of the fallback log.
+      throw StateError('Youdao translation request failed');
     }
+    throw StateError('Youdao returned no translation');
   }
 
   String _generateSign(String timestamp) {

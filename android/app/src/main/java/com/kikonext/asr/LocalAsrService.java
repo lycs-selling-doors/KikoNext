@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.os.PowerManager;
 import android.util.Log;
 
@@ -43,13 +44,14 @@ public final class LocalAsrService extends Service {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private AsrEnvironment asr;
     private volatile boolean destroyed;
+    private volatile String stopReason = "The Local ASR service stopped";
     private volatile Job active;
     private int startId;
     private volatile int queuePosition;
     private final Runnable notificationUpdate = this::updateNotification;
 
     private record Input(String jobId, String workId, String trackId, String trackTitle, String sourceType,
-                         String source, Map<String, String> headers, String directory, String baseName) {
+                         String source, Map<String, String> headers, String directory, String baseName, long previewMs) {
         static Input parse(Map<?, ?> args) {
             String sourceType = string(args, "sourceType");
             if (!"url".equals(sourceType) && !"file".equals(sourceType)) throw new IllegalArgumentException("Invalid sourceType");
@@ -73,8 +75,10 @@ public final class LocalAsrService extends Service {
             }
             Object workId = args.get("workId");
             if (workId != null && !(workId instanceof String)) throw new IllegalArgumentException("Invalid workId");
+            long preview = args.get("previewMs") instanceof Number n ? n.longValue() : -1;
+            if (preview < -1 || preview > Long.MAX_VALUE / 1000) throw new IllegalArgumentException("Invalid position");
             return new Input(string(args, "jobId"), (String) workId, string(args, "trackId"),
-                    string(args, "trackTitle"), sourceType, source, Map.copyOf(headers), string(args, "outputDir"), output);
+                    string(args, "trackTitle"), sourceType, source, Map.copyOf(headers), string(args, "outputDir"), output, preview);
         }
     }
 
@@ -87,8 +91,9 @@ public final class LocalAsrService extends Service {
         final Input input;
         final long created = System.currentTimeMillis();
         final AtomicReference<Call> call = new AtomicReference<>();
-        final List<SubtitleWriter.Cue> cues = new ArrayList<>();
-        final Map<String, RtfWatchdog> watchdogs = new LinkedHashMap<>();
+        // Queue owns snapshots and retirement. Only the current worker advances watchdogs.
+        final List<SubtitleWriter.Cue> cues = java.util.Collections.synchronizedList(new ArrayList<>());
+        final Map<String, RtfWatchdog> watchdogs = new java.util.concurrent.ConcurrentHashMap<>();
         volatile int epoch;
         long updated = created;
         long lastProgress;
@@ -97,10 +102,10 @@ public final class LocalAsrService extends Service {
         Double latest, average;
         double rtfSum, progress;
         int completed, total, attemptsMeasured;
-        boolean reloadedClip;
-        Path directory;
-        StereoAudioDecoder.Decoded decoded;
-        List<AsmrSegmenter.SpeechSegment> clips;
+        volatile boolean reloadedClip;
+        volatile Path directory;
+        volatile StereoAudioDecoder.Decoded decoded;
+        volatile List<AsmrSegmenter.SpeechSegment> clips;
 
         Job(Input input) { this.input = input; }
 
@@ -147,6 +152,17 @@ public final class LocalAsrService extends Service {
 
     private record Run(Job job, int epoch) {}
 
+    record PreviewResult(double advanceMs, boolean eof) {
+        static PreviewResult from(StereoAudioDecoder.Decoded audio, List<AsmrSegmenter.SpeechSegment> clips) {
+            if (audio == null) return new PreviewResult(0, false);
+            double length = audio.totalSamples() * 1000.0 / StereoAudioDecoder.RATE;
+            if (audio.previewEof()) return new PreviewResult(length, true);
+            double advance = 30_000;
+            if (clips != null) for (var clip : clips) advance = Math.max(advance, clip.endMs());
+            return new PreviewResult(Math.min(length, advance), false);
+        }
+    }
+
     static final class Queue {
         private final Context context;
         private final AsrEnvironment asr;
@@ -156,6 +172,22 @@ public final class LocalAsrService extends Service {
         private Job running;
         private boolean cacheChecked;
         private Runnable notificationUpdate;
+        private final PreviewGrace grace = new PreviewGrace();
+
+        synchronized boolean endPreview(String id) {
+            if (!grace.end(id)) return false;
+            refreshNotification();
+            return true;
+        }
+
+        synchronized long previewWait() {
+            return grace.remaining(SystemClock.elapsedRealtime());
+        }
+
+        synchronized boolean hasPreview() {
+            return previewWait() > 0 || live.values().stream()
+                    .anyMatch(j -> j.input.previewMs() >= 0 && !j.terminal());
+        }
 
         Queue(Context context, AsrEnvironment asr) {
             this.context = context;
@@ -169,6 +201,7 @@ public final class LocalAsrService extends Service {
             if (live.containsKey(input.jobId())) return live.get(input.jobId()).toMap();
             if (previous.containsKey(input.jobId())) return previous.get(input.jobId());
             Job job = new Job(input);
+            if (input.previewMs() >= 0) grace.begin(input.jobId());
             live.put(input.jobId(), job);
             publish(job, true);
             startService(job);
@@ -272,7 +305,7 @@ public final class LocalAsrService extends Service {
 
         synchronized List<Map<String, Object>> get() {
             var snapshots = new ArrayList<>(previous.values());
-            live.values().forEach(job -> snapshots.add(job.toMap()));
+            live.values().stream().filter(job -> job.input.previewMs() < 0).forEach(job -> snapshots.add(job.toMap()));
             snapshots.sort((a, b) -> Long.compare((Long) a.get("createdAtMs"), (Long) b.get("createdAtMs")));
             return snapshots;
         }
@@ -327,7 +360,7 @@ public final class LocalAsrService extends Service {
 
         private void retire(Job job) {
             live.remove(job.input.jobId(), job);
-            previous.put(job.input.jobId(), job.toMap());
+            if (job.input.previewMs() < 0) previous.put(job.input.jobId(), job.toMap());
             job.cleanup();
         }
 
@@ -365,7 +398,7 @@ public final class LocalAsrService extends Service {
 
         synchronized void segmented(Job job, Runnable check, int frames, List<AsmrSegmenter.SpeechSegment> clips) {
             check.run();
-            job.clips = clips;
+            job.clips = List.copyOf(clips);
             job.total = clips.size();
             logStage(job, "Processed " + frames + " frames and emitted " + job.total + " speech segments");
             publish(job, true);
@@ -384,7 +417,7 @@ public final class LocalAsrService extends Service {
                 if (!result.text().isBlank()) {
                     double end = Math.min(clip.endMs(), job.decoded.totalSamples() * 1000.0 / StereoAudioDecoder.RATE);
                     job.cues.add(new SubtitleWriter.Cue(clip.startMs(), end, result.text()));
-                    asr.emit(Map.of("type", "segment_emitted", "jobId", job.input.jobId(), "trackId", job.input.trackId(),
+                    asr.emit(Map.of("type", job.input.previewMs() >= 0 ? "live_cue" : "segment_emitted", "jobId", job.input.jobId(), "trackId", job.input.trackId(),
                             "startMs", clip.startMs(), "endMs", end, "text", result.text(), "channel", clip.channel(), "rtf", rtf));
                 }
             }
@@ -392,7 +425,14 @@ public final class LocalAsrService extends Service {
             publish(job, true);
         }
 
+        synchronized void finishPreview(Job job, Runnable check) {
+            check.run();
+            job.stage = "completed";
+            publish(job, false);
+        }
+
         synchronized void complete(Job job, SubtitleWriter.Paths paths) {
+            if (job.terminal()) return;
             job.lrc = paths.lrc().toAbsolutePath().toString();
             job.vtt = paths.vtt().toAbsolutePath().toString();
             job.stage = "completed";
@@ -414,6 +454,17 @@ public final class LocalAsrService extends Service {
 
         private void publish(Job job, boolean persist) {
             job.updated = System.currentTimeMillis();
+            if (job.input.previewMs() >= 0) {
+                if (job.terminal() || "paused".equals(job.stage)) {
+                    var result = PreviewResult.from(job.decoded, job.clips);
+                    if ("completed".equals(job.stage)) {
+                        grace.completed(job.input.jobId(), result.eof(), SystemClock.elapsedRealtime());
+                    }
+                    asr.emit(Map.of("type","live_window","jobId",job.input.jobId(),"stage",job.stage,
+                            "advanceMs", result.advanceMs(), "eof", result.eof()));
+                }
+                return;
+            }
             Map<String, Object> snapshot = job.toMap();
             if (persist) history.edit().putString(job.input.jobId(), serialize(snapshot)).apply();
             asr.emit(Map.of("type", "job_update", "job", snapshot));
@@ -469,6 +520,7 @@ public final class LocalAsrService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        asr.main.removeCallbacks(idleStop);
         startId = id;
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         worker.execute(this::drain);
@@ -478,25 +530,53 @@ public final class LocalAsrService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public void onTimeout(int id, int type) {
-        destroyed = true;
-        Job job = active;
-        if (job != null) job.cancelCall();
-        asr.jobs.stopPending("Android reached the foreground data-sync time limit");
+        stopReason = "Android reached the foreground data-sync time limit";
+        shutdownRuntime();
+        asr.jobs.stopPending(stopReason);
         stopSelf(id);
     }
 
+    private void shutdownRuntime() {
+        if (destroyed) return;
+        synchronized (asr.jobs) {
+            destroyed = true;
+            Job job = active;
+            if (job != null && !"paused".equals(job.stage) && !"queued".equals(job.stage)) {
+                asr.jobs.fail(job, job.epoch, stopReason);
+                job.cancelCall();
+            }
+        }
+        asr.engine.cancelActiveRequest();
+        // Never wait for native inference or process teardown on the main thread.
+        asr.commands.execute(() -> {
+            // A replacement service may already have started another clip.
+            synchronized (asr.runtimeLock) { asr.unloadRuntime(); }
+        });
+    }
+
     @Override public void onDestroy() {
-        destroyed = true;
+        shutdownRuntime();
+        asr.main.removeCallbacks(idleStop);
         asr.jobs.clearNotificationUpdate(notificationUpdate);
-        Job job = active;
-        if (job != null) job.cancelCall();
         worker.shutdownNow();
         super.onDestroy();
+    }
+
+    private final Runnable idleStop = this::stopWhenIdle;
+
+    private void stopWhenIdle() {
+        asr.main.removeCallbacks(idleStop);
+        if (destroyed || startId == 0 || asr.jobs.hasWork()) return;
+        long remaining = asr.jobs.previewWait();
+        if (remaining > 0) asr.main.postDelayed(idleStop, remaining);
+        else stopSelfResult(startId);
     }
 
     private void updateNotification() {
         if (!destroyed && startId != 0 && asr.jobs.hasWork()) {
             getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+        } else if (!destroyed && startId != 0) {
+            stopWhenIdle();
         }
     }
 
@@ -505,9 +585,14 @@ public final class LocalAsrService extends Service {
         int position = active == null ? queuePosition + 1 : Math.max(1, queuePosition);
         int total = position + asr.jobs.queuedCount() - (active == null ? 1 : 0);
         String progress = total > 1 ? " (" + position + "/" + total + ")" : "";
-        return new Notification.Builder(this, silent ? SILENT_CHANNEL : CHANNEL)
-                .setContentTitle("KikoNext Local ASR")
-                .setContentText("Processing the transcription queue" + progress)
+        Job current = active;
+        boolean preview = asr.jobs.hasPreview() && (current == null || current.input.previewMs() >= 0);
+        var builder = new Notification.Builder(this, silent ? SILENT_CHANNEL : CHANNEL);
+        if (preview && android.os.Build.VERSION.SDK_INT >= 31) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        }
+        return builder.setContentTitle("KikoNext · 本地听写")
+                .setContentText(preview ? "随听字幕已开启" : "正在处理听写队列" + progress)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setOngoing(true).setOnlyAlertOnce(true).build();
     }
@@ -516,7 +601,10 @@ public final class LocalAsrService extends Service {
         asr.jobs.clearAbandonedCache();
         while (!destroyed) {
             Run run = asr.jobs.next();
-            if (run == null) break;
+            if (run == null) {
+                queuePosition = 0;
+                break;
+            }
             Job job = run.job();
             queuePosition++;
             active = job;
@@ -525,25 +613,31 @@ public final class LocalAsrService extends Service {
             var wakeLock = getSystemService(PowerManager.class).newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK, "KikoNext:LocalAsr");
             try {
+                wakeLock.setReferenceCounted(false);
+                long[] renewed = {SystemClock.elapsedRealtime()};
+                wakeLock.acquire(600_000L);
                 Runnable checkpoint = () -> {
                     if (destroyed || job.epoch != epoch) throw new CancellationException();
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - renewed[0] >= 300_000L) {
+                        wakeLock.acquire(600_000L);
+                        renewed[0] = now;
+                    }
                 };
-                wakeLock.acquire();
                 runJob(job, checkpoint);
             } catch (CancellationException stopped) {
-                if (destroyed) asr.jobs.fail(job, epoch, "The Local ASR service stopped");
+                asr.jobs.fail(job, epoch, destroyed ? stopReason : "ASR runtime unloaded");
             } catch (Exception failure) {
                 String message = failure instanceof IOException ? failure.getMessage() : "Local ASR failed: " + failure.getClass().getSimpleName();
-                asr.jobs.fail(job, epoch, message == null ? "Local ASR failed" : message);
+                if (message == null) message = "Local ASR failed";
+                asr.jobs.fail(job, epoch, destroyed ? stopReason : message);
             } finally {
                 if (wakeLock.isHeld()) wakeLock.release();
                 active = null;
                 asr.jobs.release(job);
             }
         }
-        asr.main.post(() -> {
-            if (!destroyed && !asr.jobs.hasWork()) stopSelfResult(startId);
-        });
+        asr.main.post(idleStop);
     }
 
     private void runJob(Job job, Runnable check) throws Exception {
@@ -553,7 +647,13 @@ public final class LocalAsrService extends Service {
             Files.createDirectories(root);
             job.directory = Files.createTempDirectory(root, "job-");
         }
-        if (job.decoded == null) {
+        boolean preview = job.input.previewMs() >= 0;
+        if (preview && job.decoded == null) {
+            asr.jobs.stage(job, check, "decoding_stereo", .12, "Decoding preview");
+            job.decoded = StereoAudioDecoder.preview(job.input.source(),
+                    "url".equals(job.input.sourceType()) ? job.input.headers() : null, job.input.previewMs(),
+                    job.directory.resolve("stereo-16k.pcm").toFile(), check);
+        } else if (job.decoded == null) {
             File source = "url".equals(job.input.sourceType()) ? downloadAudio(job, check) : new File(job.input.source());
             asr.jobs.stage(job, check, "decoding_stereo", .12, "Decoding audio to 16 kHz PCM");
             job.decoded = StereoAudioDecoder.decode(source, job.directory.resolve("stereo-16k.pcm").toFile(), check,
@@ -563,12 +663,21 @@ public final class LocalAsrService extends Service {
         if (job.clips == null) {
             int frames = Math.toIntExact((job.decoded.totalSamples() - 1) / StereoPcenExtractor.HOP_LENGTH + 1);
             asr.jobs.stage(job, check, "vad_segmenting", .28, "Analyzing " + frames + " frames");
-            asr.jobs.segmented(job, check, frames, segment(job, check, frames));
+            List<AsmrSegmenter.SpeechSegment> clips;
+            synchronized (asr.vadLock) {
+                check.run();
+                clips = segment(job, check, frames);
+            }
+            if (preview && !job.decoded.previewEof()) clips = clips.stream().filter(c -> c.startMs() < 30000).collect(java.util.stream.Collectors.toList());
+            asr.jobs.segmented(job, check, frames, clips);
         }
         if (job.completed < job.total) {
             asr.jobs.stage(job, check, "loading_model", .36, "Preparing the local ASR model");
-            var configuration = asr.settings.get();
-            asr.jobs.backend(job, check, asr.backend(configuration).ensureLoaded(configuration, check));
+            synchronized (asr.runtimeLock) {
+                check.run();
+                var configuration = asr.settings.get();
+                asr.jobs.backend(job, check, asr.backend(configuration).ensureLoaded(configuration, check));
+            }
             asr.jobs.stage(job, check, "transcribing", .4,
                     "Transcribing " + (job.total - job.completed) + " of " + job.total + " clips");
             for (int i = job.completed; i < job.total; i++) {
@@ -576,15 +685,21 @@ public final class LocalAsrService extends Service {
                 if (i > 0) gap(asr.settings.get().bulkGapMillis(), check);
                 var clip = job.clips.get(i);
                 byte[] pcm = StereoAudioDecoder.readSegmentMono(job.decoded.pcmFile(), job.decoded.totalSamples(), clip);
-                transcribe(job, clip, pcm, check);
+                synchronized (asr.runtimeLock) {
+                    transcribe(job, clip, pcm, check);
+                }
             }
         }
+        if (preview) {
+            asr.jobs.finishPreview(job, check);
+            return;
+        }
         asr.jobs.stage(job, check, "writing_subtitles", .95, "Writing LRC and WebVTT subtitles");
-        var paths = SubtitleWriter.write(Paths.get(job.input.directory()), job.input.baseName(), job.cues);
+        var paths = SubtitleWriter.write(Paths.get(job.input.directory()), job.input.baseName(), List.copyOf(job.cues));
         asr.jobs.complete(job, paths);
     }
 
-    private File downloadAudio(Job job, Runnable check) throws IOException {
+    private File downloadAudio(Job job, Runnable check) throws IOException, InterruptedException {
         Path audio = job.directory.resolve("audio");
         if (Files.isRegularFile(audio)) return audio.toFile();
         asr.jobs.stage(job, check, "downloading_audio", 0, "Downloading the source audio");
@@ -599,7 +714,8 @@ public final class LocalAsrService extends Service {
                 return audio.toFile();
             } catch (IOException failure) {
                 check.run();
-                if (attempt >= 3) throw new IOException("Audio download failed");
+                if (attempt >= 3) throw failure;
+                gap(250 << (attempt - 1), check);
             }
         }
     }
@@ -607,9 +723,9 @@ public final class LocalAsrService extends Service {
     private List<AsmrSegmenter.SpeechSegment> segment(Job job, Runnable check, int frames) throws Exception {
         var pcm = job.decoded;
         var extractor = new StereoPcenExtractor();
+        var vad = asr.windowVad(getAssets());
         Path values = job.directory.resolve("vad.bin");
         try (var reader = new StereoAudioDecoder.Reader(pcm.pcmFile(), pcm.totalSamples());
-             var vad = asr.openVad(getAssets());
              var file = FileChannel.open(values, StandardOpenOption.READ, StandardOpenOption.WRITE,
                      StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
             final int frameBytes = 3 * Float.BYTES;

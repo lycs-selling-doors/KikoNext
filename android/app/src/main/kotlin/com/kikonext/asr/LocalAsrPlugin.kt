@@ -44,9 +44,11 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 }
                 "importModelFile", "importCustomModelFile" -> pickModel(args, result)
                 "importCustomVadModel" -> pickDocument(PendingImport(null, null, result))
-                "resetVadModel" -> runCommand(result) { asr.models.resetVadModel() }
+                "resetVadModel" -> runCommand(result) { asr.models.resetVadModel().also { asr.invalidateVad() } }
                 "selectModel" -> runCommand(result) {
-                    asr.models.selectModel(modelId(args, required = true)).also { asr.publishRuntime() }
+                    synchronized(asr.runtimeLock) {
+                        asr.models.selectModel(modelId(args, required = true)).also { asr.publishRuntime() }
+                    }
                 }
                 "createCustomModel" -> runCommand(result) {
                     asr.models.createCustomModel(args["displayName"] as? String, args["format"] as? String,
@@ -55,29 +57,34 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 "deleteModel", "deleteCustomModel" -> {
                     val custom = call.method == "deleteCustomModel"
                     val id = modelId(args, required = custom)
-                    if (id == null || id == asr.settings.get().activeModelId()) asr.engine.cancelActiveRequest()
+                    if (asr.usesModel(id)) asr.engine.cancelActiveRequest()
                     runCommand(result) {
-                        if (id == null || id == asr.settings.get().activeModelId()) asr.unloadRuntime()
-                        val status = if (custom) asr.models.deleteCustomModel(id) else asr.models.deleteModel(id)
-                        asr.publishRuntime()
-                        status
+                        synchronized(asr.runtimeLock) {
+                            if (asr.usesModel(id)) asr.unloadRuntime()
+                            val status = if (custom) asr.models.deleteCustomModel(id) else asr.models.deleteModel(id)
+                            asr.publishRuntime()
+                            status
+                        }
                     }
                 }
                 "getSettings" -> result.success(asr.settings.get().toMap())
                 "updateSettings" -> {
                     val settings = asr.models.updateSettings(args)
-                    asr.commands.execute { asr.refreshIdleTimers() }
+                    asr.refreshIdleTimers()
                     asr.jobs.refreshNotification()
                     asr.publishRuntime()
                     result.success(settings.toMap())
                 }
                 "runHardwareSelfTest" -> runCommand(result) {
-                    val settings = asr.settings.get()
-                    asr.backend(settings).selfTest(settings) {}
+                    synchronized(asr.runtimeLock) {
+                        val settings = asr.settings.get()
+                        asr.backend(settings).selfTest(settings) {}
+                    }
                 }
                 "enqueueTranscription" -> result.success(asr.jobs.enqueue(args))
                 "pauseJob" -> result.success(asr.jobs.pause(jobId(args)))
                 "resumeJob" -> result.success(asr.jobs.resume(jobId(args)))
+                "endPreview" -> result.success(asr.jobs.endPreview(jobId(args)))
                 "cancelJob" -> result.success(asr.jobs.cancel(jobId(args)))
                 "pauseAllJobs" -> result.success(asr.jobs.pauseAll())
                 "resumeAllJobs" -> result.success(asr.jobs.resumeAll())
@@ -173,8 +180,8 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
         } else {
             asr.imports.execute {
                 try {
-                    val status = if (pending.kind == null) asr.models.importCustomVadModel(uri)
-                    else asr.models.importModelFile(pending.modelId, pending.kind, uri)
+                    val status = if (pending.kind == null) asr.models.importCustomVadModel(uri).also { asr.invalidateVad() }
+                    else asr.models.importModelFile(pending.modelId, pending.kind, uri, asr::validateNano)
                     asr.main.post { pending.result.success(status) }
                 } catch (failure: AsrModelManager.ImportError) {
                     asr.main.post { pending.result.error(failure.code, failure.message, null) }

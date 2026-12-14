@@ -50,7 +50,7 @@ class MainBottomNavigationBar extends StatelessWidget {
         DecoratedBox(
           decoration: BoxDecoration(
             color: p.tabbar,
-            border: Border(top: BorderSide(color: p.border, width: 1)),
+            border: Border(top: BorderSide(color: p.line, width: 0.6)),
           ),
           child: SafeArea(
             top: false,
@@ -110,29 +110,21 @@ class _StudioNavTab extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOut,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? palette.accent.withValues(alpha: 0.14)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                ),
+              AnimatedSlide(
+                duration: const Duration(milliseconds: 180),
+                offset: selected ? const Offset(0, -0.06) : Offset.zero,
                 child: IconTheme(
-                  data: IconThemeData(size: 20, color: color),
+                  data: IconThemeData(size: 22, color: color),
                   child: iconWidget,
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               Text(
                 destination.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 11.5,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: color,
                   height: 1.1,

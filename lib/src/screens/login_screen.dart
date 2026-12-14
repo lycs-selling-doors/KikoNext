@@ -388,7 +388,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       );
       if (mounted) setState(() => _probeResult = result);
     } catch (_) {
-      if (mounted) SnackBarUtil.showError(context, S.of(context).connectionFailed);
+      if (mounted)
+        SnackBarUtil.showError(context, S.of(context).connectionFailed);
     } finally {
       service.dispose();
       if (mounted) setState(() => _isProbing = false);
@@ -424,11 +425,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             if (error != null)
               Text(error)
             else if (result.reachable)
-              Text(result.isOfficial
-                  ? '官方镜像支持账号登录或游客模式浏览'
-                  : (result.authRequired
-                      ? '需要账号密码登录'
-                      : '已检测到免鉴权模式 (auth: false)，可直接免登录连接')),
+              Text(
+                result.isOfficial
+                    ? '官方镜像支持账号登录或游客模式浏览'
+                    : (result.authRequired
+                          ? '需要账号密码登录'
+                          : '已检测到免鉴权模式 (auth: false)，可直接免登录连接'),
+              ),
           ],
         ),
       ),
@@ -441,7 +444,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         MediaQuery.of(context).orientation == Orientation.landscape;
     final title = Text(
       widget.isAddingAccount
-          ? (_isLogin ? S.of(context).addAccount : S.of(context).registerAccount)
+          ? (_isLogin
+                ? S.of(context).addAccount
+                : S.of(context).registerAccount)
           : (_isLogin ? S.of(context).login : S.of(context).register),
     );
 
@@ -469,10 +474,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: TextButton.icon(
+            child: IconButton(
               onPressed: _isBusy ? null : _showAdvancedSettings,
               icon: const Icon(Icons.tune, size: 20),
-              label: Text(S.of(context).loginAdvancedSettings),
+              tooltip: S.of(context).loginAdvancedSettings,
             ),
           ),
         ],
@@ -498,7 +503,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             children: [
               // Logo/Header
               Container(
-                height: 88,
+                height: 112,
                 margin: const EdgeInsets.only(bottom: 12),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -606,7 +611,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         decoration: InputDecoration(
           labelText: S.of(context).serverAddress,
           hintText: 'http://192.168.1.10:8888',
-          helperText: '支持 HTTP、HTTPS、端口和反向代理路径',
+          helperText: null,
           helperMaxLines: 2,
           prefixIcon: const Icon(Icons.dns_outlined),
           suffixIcon: PopupMenuButton<String>(
@@ -628,16 +633,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         validator: _validateHost,
       ),
       const SizedBox(height: 12),
-      TextField(
-        controller: _siteLabelController,
-        enabled: !_isBusy,
-        decoration: const InputDecoration(
-          labelText: '站点备注名（选填）',
-          prefixIcon: Icon(Icons.label_outline),
-          border: OutlineInputBorder(),
-        ),
-        textInputAction: TextInputAction.next,
-      ),
       const SizedBox(height: 8),
       Align(
         alignment: AlignmentDirectional.centerStart,
@@ -729,6 +724,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         textInputAction: TextInputAction.next,
       ),
 
+      ExpansionTile(
+        title: const Text('站点备注'),
+        tilePadding: EdgeInsets.zero,
+        children: [
+          TextField(
+            controller: _siteLabelController,
+            enabled: !_isBusy,
+            decoration: const InputDecoration(
+              labelText: '站点备注名（选填）',
+              prefixIcon: Icon(Icons.label_outline),
+              border: OutlineInputBorder(),
+            ),
+            textInputAction: TextInputAction.next,
+          ),
+        ],
+      ),
       const SizedBox(height: 16),
 
       FilledButton(

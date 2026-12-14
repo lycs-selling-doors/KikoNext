@@ -17,7 +17,9 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -39,8 +41,11 @@ class AudioHapticsBridge(
         }
     }
 
-    @Volatile
-    private var analysisGeneration = 0
+    private val worker = Executors.newSingleThreadExecutor()
+    private val analysisGeneration = AtomicInteger()
+    private var analysisTask: Future<*>? = null
+    private var pendingAnalysis: MethodChannel.Result? = null
+    @Volatile private var disposed = false
 
     init {
         channel.setMethodCallHandler(this)
@@ -57,18 +62,15 @@ class AudioHapticsBridge(
                 val frameMs = call.argument<Int>("frameMs") ?: DEFAULT_FRAME_MS
                 val maxDurationMs =
                     call.argument<Int>("maxDurationMs") ?: DEFAULT_MAX_DURATION_MS
-                thread(name = "audio-haptics-analyze", isDaemon = true) {
-                    try {
-                        val analysis = analyzeFile(
-                            path = path,
-                            frameMs = frameMs,
-                            maxDurationMs = maxDurationMs,
-                        )
-                        mainHandler.post { result.success(analysis) }
-                    } catch (error: Throwable) {
-                        mainHandler.post {
-                            result.error("analysis_failed", error.message, null)
-                        }
+                val generation = nextGeneration()
+                pendingAnalysis = result
+                analysisTask = worker.submit {
+                    val outcome = runCatching {
+                        analyzeFile(path, frameMs, maxDurationMs, generation)
+                    }
+                    postCurrent(generation) {
+                        pendingAnalysis = null
+                        outcome.fold(result::success) { result.error("analysis_failed", it.message, null) }
                     }
                 }
             }
@@ -87,7 +89,7 @@ class AudioHapticsBridge(
                 val analysisToken = call.argument<Int>("analysisToken") ?: 0
                 val growingFile = call.method == "startGrowingFileAnalysis"
                 val generation = nextGeneration()
-                thread(name = "audio-haptics-stream", isDaemon = true) {
+                analysisTask = worker.submit {
                     streamAnalyzeFile(
                         path = path,
                         finalPath = finalPath,
@@ -125,7 +127,11 @@ class AudioHapticsBridge(
     }
 
     fun dispose() {
+        if (disposed) return
+        disposed = true
         nextGeneration()
+        worker.shutdownNow()
+        mainHandler.removeCallbacksAndMessages(null)
         vibrator?.cancel()
         channel.setMethodCallHandler(null)
     }
@@ -141,62 +147,36 @@ class AudioHapticsBridge(
         growingFile: Boolean,
     ) {
         val resolvedFrameMs = frameMs.coerceIn(20, 200)
-        val chunkFrames = if (growingFile) 24 else 240
         var nextFrame = max(0, startPositionMs / resolvedFrameMs)
         var retryCount = 0
 
-        while (generation == analysisGeneration) {
+        while (isCurrent(generation)) {
             try {
-                val readablePath = readableAnalysisPath(path, finalPath)
-                val analysis = analyzeFile(
-                    path = readablePath,
+                val finalReady = !finalPath.isNullOrBlank() && File(finalPath).isFile
+                val growing = growingFile && !finalReady
+                // Drain a single decoder through consecutive chunks. Reopen only at a growing EOF.
+                analyzeFile(
+                    path = if (finalReady) finalPath!! else path,
                     frameMs = resolvedFrameMs,
                     maxDurationMs = maxDurationMs,
+                    generation = generation,
                     startFrame = nextFrame,
-                    maxEnergyFrames = chunkFrames,
-                )
-                if (generation != analysisGeneration) return
-
-                @Suppress("UNCHECKED_CAST")
-                val energies = analysis["energies"] as? List<Double> ?: emptyList()
-                val chunkStartFrame = analysis["startFrame"] as? Int ?: nextFrame
-
-                if (energies.isNotEmpty()) {
-                    sendAnalysisChunk(
-                        analysisToken = analysisToken,
-                        frameMs = resolvedFrameMs,
-                        startFrame = chunkStartFrame,
-                        energies = energies,
-                    )
-                    nextFrame = chunkStartFrame + energies.size
+                    chunkFrames = if (growing) 24 else 240,
+                ) { energies ->
+                    sendAnalysisChunk(generation, analysisToken, resolvedFrameMs, nextFrame, energies)
+                    nextFrame += energies.size
                     retryCount = 0
                 }
-
-                val finalReady = !finalPath.isNullOrBlank() && File(finalPath).exists()
-                if (energies.isEmpty() && (!growingFile || finalReady)) {
-                    sendAnalysisFinished(analysisToken)
+                if (!growing || nextFrame.toLong() * resolvedFrameMs >= maxDurationMs) {
+                    sendAnalysisFinished(generation, analysisToken)
                     return
                 }
-
-                if (nextFrame * resolvedFrameMs >= maxDurationMs) {
-                    sendAnalysisFinished(analysisToken)
-                    return
-                }
-
-                val sleepMs = if (energies.isEmpty()) {
-                    if (growingFile) 750L else 20L
-                } else {
-                    if (growingFile) 120L else 20L
-                }
-                Thread.sleep(sleepMs)
-            } catch (error: Throwable) {
-                if (generation != analysisGeneration) return
+                Thread.sleep(750L)
+            } catch (error: Exception) {
+                if (!isCurrent(generation)) return
                 val finalReady = !finalPath.isNullOrBlank() && File(finalPath).exists()
                 if (!growingFile || (finalReady && retryCount >= 24) || retryCount >= 240) {
-                    sendAnalysisFailed(
-                        analysisToken,
-                        error.message ?: error.javaClass.simpleName,
-                    )
+                    sendAnalysisFailed(generation, analysisToken, error.message ?: error.javaClass.simpleName)
                     return
                 }
                 retryCount += 1
@@ -209,8 +189,10 @@ class AudioHapticsBridge(
         path: String,
         frameMs: Int,
         maxDurationMs: Int,
+        generation: Int,
         startFrame: Int = 0,
-        maxEnergyFrames: Int? = null,
+        chunkFrames: Int = Int.MAX_VALUE,
+        onChunk: ((List<Double>) -> Unit)? = null,
     ): Map<String, Any> {
         val resolvedFrameMs = frameMs.coerceIn(20, 200)
         val extractor = MediaExtractor()
@@ -247,19 +229,28 @@ class AudioHapticsBridge(
             }
 
             extractor.selectTrack(trackIndex)
-            extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+            extractor.seekTo(startTimeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             decoder = MediaCodec.createDecoderByType(mime)
             decoder.configure(format, null, null, 0)
             decoder.start()
 
             val buckets = mutableListOf<_RmsBucket>()
+            var firstFrame = startFrame
+            fun flushChunk() {
+                if (onChunk == null || buckets.isEmpty()) return
+                onChunk(buckets.map { it.value() })
+                firstFrame += buckets.size
+                buckets.clear()
+            }
+            var drainRetries = 0
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
             var outputFormat = decoder.outputFormat
 
             while (!outputDone) {
+                if (!isCurrent(generation)) throw java.util.concurrent.CancellationException()
                 if (!inputDone) {
                     val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                     if (inputIndex >= 0) {
@@ -295,7 +286,7 @@ class AudioHapticsBridge(
                                     0,
                                     sampleSize,
                                     extractor.sampleTime,
-                                    extractor.sampleFlags,
+                                    codecFlags(extractor.sampleFlags),
                                 )
                                 extractor.advance()
                             }
@@ -309,27 +300,28 @@ class AudioHapticsBridge(
                     }
 
                     MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (inputDone) {
-                            break
+                        if (inputDone && ++drainRetries >= 300) {
+                            throw java.io.IOException("Audio decoder timed out draining EOS")
                         }
                     }
 
                     else -> {
                         if (outputIndex >= 0) {
+                            drainRetries = 0
                             val outputBuffer = decoder.getOutputBuffer(outputIndex)
-                            if (outputBuffer != null && info.size > 0) {
-                                val shouldStop = consumePcmBuffer(
+                            if (outputBuffer != null && info.size > 0 &&
+                                info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                consumePcmBuffer(
                                     buffer = outputBuffer,
                                     info = info,
                                     format = outputFormat,
                                     resolvedFrameMs = resolvedFrameMs,
-                                    startFrame = startFrame,
-                                    maxEnergyFrames = maxEnergyFrames,
+                                    startFrame = firstFrame,
+                                    maxTimeUs = maxTimeUs,
+                                    chunkFrames = chunkFrames,
                                     buckets = buckets,
+                                    flushChunk = ::flushChunk,
                                 )
-                                if (shouldStop) {
-                                    outputDone = true
-                                }
                             }
                             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                                 outputDone = true
@@ -340,6 +332,7 @@ class AudioHapticsBridge(
                 }
             }
 
+            flushChunk()
             return mapOf(
                 "frameMs" to resolvedFrameMs,
                 "startFrame" to max(0, startFrame),
@@ -351,8 +344,7 @@ class AudioHapticsBridge(
                 decoder?.stop()
             } catch (_: Throwable) {
             }
-            decoder?.release()
-            extractor.release()
+            try { decoder?.release() } finally { extractor.release() }
         }
     }
 
@@ -362,9 +354,11 @@ class AudioHapticsBridge(
         format: MediaFormat,
         resolvedFrameMs: Int,
         startFrame: Int,
-        maxEnergyFrames: Int?,
+        maxTimeUs: Long,
+        chunkFrames: Int,
         buckets: MutableList<_RmsBucket>,
-    ): Boolean {
+        flushChunk: () -> Unit,
+    ) {
         val sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
             format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         } else {
@@ -382,33 +376,27 @@ class AudioHapticsBridge(
         } else {
             AudioFormat.ENCODING_PCM_16BIT
         }
-        val bytesPerSample = when (pcmEncoding) {
-            AudioFormat.ENCODING_PCM_FLOAT -> 4
-            AudioFormat.ENCODING_PCM_8BIT -> 1
-            else -> 2
-        }
-
+        val bytesPerSample = pcmWidth(pcmEncoding)
         val data = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         data.position(info.offset)
         data.limit(info.offset + info.size)
 
+        var firstFrame = startFrame
         var sampleIndex = 0
         while (data.remaining() >= bytesPerSample) {
-            val sample = when (pcmEncoding) {
-                AudioFormat.ENCODING_PCM_FLOAT -> data.float.coerceIn(-1f, 1f).toDouble()
-                AudioFormat.ENCODING_PCM_8BIT ->
-                    ((data.get().toInt() and 0xff) - 128) / 128.0
-                else -> data.short / 32768.0
-            }
+            val sample = pcmSample(data, pcmEncoding)
             val pcmFrameIndex = sampleIndex / channels
             val sampleTimeUs =
                 info.presentationTimeUs + pcmFrameIndex * 1_000_000L / sampleRate
+            if (sampleTimeUs >= maxTimeUs) return
             val energyFrame = (sampleTimeUs / 1000L / resolvedFrameMs).toInt()
-            if (energyFrame >= startFrame) {
-                if (maxEnergyFrames != null && energyFrame >= startFrame + maxEnergyFrames) {
-                    return true
+            if (energyFrame >= firstFrame) {
+                while (energyFrame - firstFrame >= chunkFrames) {
+                    while (buckets.size < chunkFrames) buckets.add(_RmsBucket())
+                    flushChunk()
+                    firstFrame += chunkFrames
                 }
-                val bucketIndex = energyFrame - startFrame
+                val bucketIndex = energyFrame - firstFrame
                 while (buckets.size <= bucketIndex) {
                     buckets.add(_RmsBucket())
                 }
@@ -416,8 +404,6 @@ class AudioHapticsBridge(
             }
             sampleIndex += 1
         }
-
-        return false
     }
 
     private fun selectAudioTrack(extractor: MediaExtractor): Int {
@@ -453,19 +439,20 @@ class AudioHapticsBridge(
         }
     }
 
-    private fun readableAnalysisPath(path: String, finalPath: String?): String {
-        if (File(path).exists()) return path
-        if (!finalPath.isNullOrBlank() && File(finalPath).exists()) return finalPath
-        return path
+    private fun isCurrent(generation: Int) = !disposed && generation == analysisGeneration.get()
+
+    private fun postCurrent(generation: Int, action: () -> Unit) {
+        if (isCurrent(generation)) mainHandler.post { if (isCurrent(generation)) action() }
     }
 
     private fun sendAnalysisChunk(
+        generation: Int,
         analysisToken: Int,
         frameMs: Int,
         startFrame: Int,
         energies: List<Double>,
     ) {
-        mainHandler.post {
+        postCurrent(generation) {
             channel.invokeMethod(
                 "analysisChunk",
                 mapOf(
@@ -478,14 +465,14 @@ class AudioHapticsBridge(
         }
     }
 
-    private fun sendAnalysisFinished(analysisToken: Int) {
-        mainHandler.post {
+    private fun sendAnalysisFinished(generation: Int, analysisToken: Int) {
+        postCurrent(generation) {
             channel.invokeMethod("analysisFinished", mapOf("analysisToken" to analysisToken))
         }
     }
 
-    private fun sendAnalysisFailed(analysisToken: Int, message: String) {
-        mainHandler.post {
+    private fun sendAnalysisFailed(generation: Int, analysisToken: Int, message: String) {
+        postCurrent(generation) {
             channel.invokeMethod(
                 "analysisFailed",
                 mapOf(
@@ -496,10 +483,14 @@ class AudioHapticsBridge(
         }
     }
 
-    @Synchronized
+    // Called only by the platform thread. Complete cancelled one-shot calls exactly once.
     private fun nextGeneration(): Int {
-        analysisGeneration += 1
-        return analysisGeneration
+        val generation = analysisGeneration.incrementAndGet()
+        analysisTask?.cancel(true)
+        analysisTask = null
+        pendingAnalysis?.error("cancelled", "Audio analysis cancelled", null)
+        pendingAnalysis = null
+        return generation
     }
 
     private class _RmsBucket {
@@ -523,4 +514,30 @@ class AudioHapticsBridge(
         const val DEFAULT_MAX_DURATION_MS = 3 * 60 * 60 * 1000
         const val DEQUEUE_TIMEOUT_US = 10_000L
     }
+}
+
+internal fun codecFlags(flags: Int): Int {
+    require(flags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0) { "Encrypted audio is unsupported" }
+    var result = 0
+    if (flags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) result = MediaCodec.BUFFER_FLAG_KEY_FRAME
+    if (flags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) result = result or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+    return result
+}
+
+internal fun pcmWidth(encoding: Int): Int = when (encoding) {
+    AudioFormat.ENCODING_PCM_8BIT -> 1
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+    AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_32BIT -> 4
+    else -> 2
+}
+
+internal fun pcmSample(data: ByteBuffer, encoding: Int): Double = when (encoding) {
+    AudioFormat.ENCODING_PCM_FLOAT -> data.float.let { if (it.isFinite()) it.coerceIn(-1f, 1f).toDouble() else 0.0 }
+    AudioFormat.ENCODING_PCM_8BIT -> ((data.get().toInt() and 255) - 128) / 128.0
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+        val low = data.short.toInt() and 65535
+        (low or (data.get().toInt() shl 16)) / 8388608.0
+    }
+    AudioFormat.ENCODING_PCM_32BIT -> data.int / 2147483648.0
+    else -> data.short / 32768.0
 }

@@ -110,7 +110,7 @@ class FlatSectionCard extends StatelessWidget {
     required this.child,
     this.padding,
     this.margin,
-    this.radius = 12,
+    this.radius = 16,
     this.color,
     this.borderColor,
   });
@@ -131,12 +131,9 @@ class FlatSectionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: color ?? p.surface,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: borderColor ?? p.border,
-          width: 1,
-        ),
+        border: borderColor == null ? null : Border.all(color:borderColor!),
       ),
-      child: child,
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }
@@ -168,10 +165,7 @@ class FlatBadgePill extends StatelessWidget {
       decoration: BoxDecoration(
         color: color ?? p.surface2,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: borderColor ?? p.border,
-          width: 1,
-        ),
+        border: borderColor == null ? null : Border.all(color:borderColor!),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

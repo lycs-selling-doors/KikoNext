@@ -46,7 +46,7 @@ jobs:
       - name: Update Application Version
         run: |
           set -euo pipefail
-          sed -i.bak -E 's/^version: .*/version: ${{ steps.meta.outputs.version }}+1/' pubspec.yaml
+          sed -i.bak -E 's/^version: [^+]+\+([0-9]+)/version: ${{ steps.meta.outputs.version }}+\1/' pubspec.yaml
           rm -f pubspec.yaml.bak
           sed -i.bak -E 's/versionName = "[^"]*"/versionName = "${{ steps.meta.outputs.version }}"/' android/app/build.gradle.kts
           rm -f android/app/build.gradle.kts.bak

@@ -20,6 +20,15 @@ Widget _testApp({TargetPlatform platform = TargetPlatform.android}) {
   );
 }
 
+Future<void> _openAudioOptions(WidgetTester tester) async {
+  final tile=find.byKey(const ValueKey('advanced-audio'));
+  await tester.scrollUntilVisible(tile,220,scrollable:find.byType(Scrollable).first);
+  await tester.pumpAndSettle();
+  expect(find.text('Global Audio Gain'),findsNothing);
+  await tester.tap(find.descendant(of:tile,matching:find.byType(ListTile)).first);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -68,8 +77,8 @@ void main() {
 
     await tester.pumpWidget(_testApp());
     await tester.pumpAndSettle();
-    final preloadTile = find.text('Preload Next Track').first;
-    await tester.ensureVisible(preloadTile);
+    final preloadTile = find.text('Preload Next Track');
+    await tester.scrollUntilVisible(preloadTile,220,scrollable:find.byType(Scrollable).first);
     await tester.pump();
     await tester.tap(find.text('Preload Next Track').first);
     await tester.pumpAndSettle();
@@ -128,6 +137,7 @@ void main() {
 
     await tester.pumpWidget(_testApp());
     await tester.pump();
+    await _openAudioOptions(tester);
     await tester.scrollUntilVisible(
       find.text('Audio Haptics (Beta)'),
       250,
@@ -159,6 +169,7 @@ void main() {
 
     await tester.pumpWidget(_testApp());
     await tester.pump();
+    await _openAudioOptions(tester);
     await tester.scrollUntilVisible(
       find.text('Global Audio Gain'),
       250,
@@ -191,6 +202,7 @@ void main() {
 
     await tester.pumpWidget(_testApp());
     await tester.pumpAndSettle();
+    await _openAudioOptions(tester);
     await tester.scrollUntilVisible(
       find.text('Global Audio Gain'),
       250,
@@ -215,6 +227,7 @@ void main() {
 
     await tester.pumpWidget(_testApp(platform: TargetPlatform.iOS));
     await tester.pump();
+    await _openAudioOptions(tester);
     await tester.scrollUntilVisible(
       find.text('Global Audio Gain'),
       250,
