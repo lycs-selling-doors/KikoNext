@@ -16,6 +16,11 @@ class DownloadFilePathService {
   );
   static final RegExp _windowsDriveSegment = RegExp(r'^[a-zA-Z]:');
 
+  // Android paths can also be resolved on a Windows host. Keep the root's
+  // separator style without treating a UNC share as an Android directory.
+  static p.Context _contextForRoot(String root) =>
+      root.startsWith('/') && !root.startsWith('//') ? p.posix : p.context;
+
   static String safeRelativePath(String relativePath) {
     final normalized = relativePath.replaceAll('\\', '/');
     final segments = normalized
@@ -113,7 +118,7 @@ class DownloadFilePathService {
     required String relativePath,
     p.Context? context,
   }) {
-    final pathContext = context ?? p.context;
+    final pathContext = context ?? _contextForRoot(rootPath);
     return localPathForRelativePath(
       rootPath: pathContext.join(rootPath, workId.toString()),
       relativePath: relativePath,
@@ -126,7 +131,7 @@ class DownloadFilePathService {
     required String relativePath,
     p.Context? context,
   }) {
-    final pathContext = context ?? p.context;
+    final pathContext = context ?? _contextForRoot(rootPath);
     final segments = relativePathSegments(relativePath);
     if (segments.isEmpty) return rootPath;
 

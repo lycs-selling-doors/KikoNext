@@ -42,7 +42,15 @@ class FloatingLyricPlugin private constructor(private val context: Context) : Me
     }
 
     fun attachChannel(channel: MethodChannel) {
+        this.channel?.setMethodCallHandler(null)
         this.channel = channel
+        channel.setMethodCallHandler(this)
+    }
+
+    fun detachChannel(owner: MethodChannel) {
+        if (channel !== owner) return
+        owner.setMethodCallHandler(null)
+        channel = null
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {

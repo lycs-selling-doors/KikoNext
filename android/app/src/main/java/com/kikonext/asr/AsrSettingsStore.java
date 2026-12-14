@@ -47,14 +47,14 @@ final class AsrSettingsStore {
 
         Preset preset() { return Preset.of(performancePreset); }
 
-        int batchSize() { return batchOverride == null ? 512 : batchOverride; }
+        int batchSize() { return batchOverride == null ? preset().batch() : batchOverride; }
 
         int bulkGapMillis() { return customBulkGapMillis == null ? preset().bulkGapMillis() : customBulkGapMillis; }
 
         EffectiveConfig resolveEffectiveConfig(CpuTopology.Snapshot topology) {
             var preset = preset();
             String mode = "auto".equals(cpuAffinityMode) ? preset.defaultAffinity() : cpuAffinityMode;
-            int batch = batchOverride == null ? preset.batch() : batchOverride;
+            int batch = batchSize();
             return new EffectiveConfig(customThreads == null ? preset.threads() : customThreads, batch,
                     ubatchSize == null ? Math.min(preset.ubatch(), batch) : ubatchSize, contextSize, maxTokens,
                     customNice == null ? preset.nice() : customNice, bulkGapMillis(), mode,
@@ -102,7 +102,13 @@ final class AsrSettingsStore {
                     ? AsrModelManager.normalizeBase(string(args, "customBaseUrl", null, true)) : customBaseUrl;
             String mask = string(args, "customCpuMask", customCpuMask, true);
             CpuTopology.parseHexMask(mask);
-            Integer batch = integer(args, "batchSize", batchOverride, 64, 2048, false);
+            Integer batch = integer(args, "batchSize", batchOverride, 64, 2048, true);
+            // Full settings maps echo the previous effective value on a preset switch.
+            if (args.containsKey("batchSize") && batch != null
+                    && (batch == Preset.of(preset).batch()
+                        || (batchOverride == null && batch == preset().batch()))) {
+                batch = null;
+            }
             return new Settings(backend, preset, bool(args, "rtfWatchdogEnabled", rtfWatchdogEnabled), limit,
                     bool(args, "autoSaveToSubtitleLibrary", autoSaveToSubtitleLibrary),
                     integer(args, "idleUnloadMinutes", idleUnloadMinutes, 0, Integer.MAX_VALUE, false),
@@ -125,13 +131,16 @@ final class AsrSettingsStore {
     AsrSettingsStore(Context context) {
         prefs = context.getSharedPreferences("kikonext_local_asr_settings", Context.MODE_PRIVATE);
         String limit = prefs.getString("rtfManualLimit", null);
-        settings = new Settings(prefs.getString("backendMode", "auto"),
-                prefs.getString("performancePreset", "balanced"),
+        String preset = prefs.getString("performancePreset", "balanced");
+        // Older clients persisted the displayed default as if it were an override.
+        Integer batch = nullableInt("batchSize");
+        if (batch != null && batch == Preset.of(preset).batch()) batch = null;
+        settings = new Settings(prefs.getString("backendMode", "auto"), preset,
                 prefs.getBoolean("rtfWatchdogEnabled", true), limit == null ? null : Double.valueOf(limit),
                 prefs.getBoolean("autoSaveToSubtitleLibrary", true), prefs.getInt("idleUnloadMinutes", 5),
                 prefs.getString("mirrorMode", "huggingface"), prefs.getString("customBaseUrl", null),
                 prefs.getString("cpuAffinityMode", "auto"), CpuTopology.parseCpuList(prefs.getString("customCpuCores", "")),
-                prefs.getString("customCpuMask", null), nullableInt("customThreads"), nullableInt("batchSize"),
+                prefs.getString("customCpuMask", null), nullableInt("customThreads"), batch,
                 nullableInt("ubatchSize"), prefs.getInt("contextSize", 2048), prefs.getInt("maxTokens", 256),
                 nullableInt("customNice"), nullableInt("customBulkGapMillis"),
                 prefs.getString("activeModelId", AsrModelManager.MODEL_ID), prefs.getString("customVadPath", null));

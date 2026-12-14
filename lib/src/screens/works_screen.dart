@@ -241,37 +241,28 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                 padding: const EdgeInsets.fromLTRB(16, 10, 14, 6),
                 child: Row(
                   children: [
-                    const KikoNextLogoMark(size: 28),
+                    const KikoNextLogoMark(size: 26),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'KikoNext',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.text,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.3,
-                              height: 1.1,
-                            ),
-                          ),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => SiteSwitcherSheet.show(context),
-                            child: Container(
-                              padding: const EdgeInsets.fromLTRB(7, 2, 4, 2),
-                              decoration: BoxDecoration(
-                                color: p.surface,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: p.border),
+                      child: InkWell(
+                        onTap: () => SiteSwitcherSheet.show(context),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'KikoNext',
+                                style: TextStyle(
+                                  color: p.text,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.6,
+                                ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
+                              Row(
                                 children: [
                                   Flexible(
                                     child: Text(
@@ -283,24 +274,22 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         color: p.muted,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
+                                        fontSize: 12,
                                       ),
                                     ),
                                   ),
                                   Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 14,
+                                    Icons.expand_more_rounded,
+                                    size: 15,
                                     color: p.muted,
                                   ),
                                 ],
                               ),
-                            ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: S.of(context).search,
@@ -309,7 +298,6 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                         MaterialPageRoute(builder: (_) => const SearchScreen()),
                       ),
                     ),
-                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: '随心听',
@@ -319,7 +307,6 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                       accentColor: p.accent,
                       onTap: _openRandomWork,
                     ),
-                    const SizedBox(width: 8),
                     _headerIconButton(
                       p,
                       tooltip: 'NSFW 封面屏蔽: ${shieldMode.label}',
@@ -349,10 +336,7 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                 ),
               ),
               Container(
-                height: 42,
-                decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: p.border)),
-                ),
+                height: 46,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
@@ -541,29 +525,10 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
     required VoidCallback onTap,
     Color? accentColor,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(9),
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: accentColor != null
-                ? accentColor.withValues(alpha: 0.14)
-                : p.surface,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: accentColor != null
-                  ? accentColor.withValues(alpha: 0.45)
-                  : p.border,
-              width: 1,
-            ),
-          ),
-          child: Icon(icon, size: 18, color: accentColor ?? p.muted),
-        ),
-      ),
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onTap,
+      icon: Icon(icon, size: 22, color: accentColor ?? p.text),
     );
   }
 
@@ -609,14 +574,9 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 30),
+        constraints: const BoxConstraints(minHeight: 38),
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 6),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: p.border),
-        ),
         child: child,
       ),
     );

@@ -526,6 +526,73 @@ class CacheService {
     }
   }
 
+  // 保存本地字幕内容（独立于缓存目录，不计入缓存大小且不受自动/手动清缓存影响）
+  static Future<void> saveLocalSubtitleContent({
+    required int workId,
+    required String hash,
+    required String content,
+  }) async {
+    try {
+      final subtitleDir = await _getLocalSubtitlesDirectory();
+      final safeHash = hash.replaceAll('/', '_');
+      final filePath = p.join(
+        subtitleDir.path,
+        '${workId}_${safeHash}_subtitle.txt',
+      );
+      await File(filePath).writeAsString(content);
+    } catch (e) {
+      _log.captureOutput('[Cache] 保存本地字幕失败: $e');
+    }
+  }
+
+  // 读取本地保存的字幕内容（下载目录 -> 本地字幕目录 -> 自动迁移旧缓存文件）
+  static Future<String?> getLocalSubtitleContent({
+    required int workId,
+    required String hash,
+    String? fileName,
+  }) async {
+    try {
+      final downloadedFile = await _getDownloadedFile(workId, hash, fileName);
+      if (downloadedFile != null) {
+        final file = File(downloadedFile);
+        if (await file.exists()) {
+          _log.captureOutput('[Cache] 从已下载的文件读取字幕内容: $hash');
+          return await EncodingUtils.readFileAsString(file);
+        }
+      }
+
+      final subtitleDir = await _getLocalSubtitlesDirectory();
+      final safeHash = hash.replaceAll('/', '_');
+      final localFile = File(
+        p.join(subtitleDir.path, '${workId}_${safeHash}_subtitle.txt'),
+      );
+      if (await localFile.exists()) {
+        return await EncodingUtils.readFileAsString(localFile);
+      }
+
+      // 兼容旧版：若字幕曾写入 kikoeru_cache，迁移到本地字幕目录并从缓存中移除
+      final cacheDir = await _getCacheDirectory();
+      final legacyFile = File(
+        p.join(cacheDir.path, '${workId}_${safeHash}_text.txt'),
+      );
+      if (await legacyFile.exists()) {
+        final content = await EncodingUtils.readFileAsString(legacyFile);
+        await localFile.writeAsString(content);
+        try {
+          await legacyFile.delete();
+          final prefs = await StorageService.getPrefs();
+          await prefs.remove('text_cache_meta_${workId}_$safeHash');
+        } catch (_) {}
+        return content;
+      }
+
+      return null;
+    } catch (e) {
+      _log.captureOutput('[Cache] 读取本地字幕失败: $e');
+      return null;
+    }
+  }
+
   // 缓存文本内容
   static Future<void> cacheTextContent({
     required int workId,
@@ -814,6 +881,16 @@ class CacheService {
       _log.captureOutput('[Cache] 获取 SharedPreferences 缓存大小失败: $e');
       return 0;
     }
+  }
+
+  // 获取本地字幕持久化目录（独立于应用缓存目录，不计入缓存大小）
+  static Future<Directory> _getLocalSubtitlesDirectory() async {
+    final supportDir = await getApplicationSupportDirectory();
+    final subtitleDir = Directory(p.join(supportDir.path, 'local_subtitles'));
+    if (!await subtitleDir.exists()) {
+      await subtitleDir.create(recursive: true);
+    }
+    return subtitleDir;
   }
 
   // 获取缓存目录

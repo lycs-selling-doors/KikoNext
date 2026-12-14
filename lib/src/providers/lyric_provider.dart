@@ -22,9 +22,22 @@ import '../services/translation_service.dart';
 import '../services/storage_service.dart';
 import 'auth_provider.dart';
 import 'audio_provider.dart';
+import 'live_subtitle_provider.dart';
 import 'settings_provider.dart';
 
 final _log = LogService.instance;
+
+/// Refuse to overwrite a timed file when cue alignment is ambiguous.
+List<String> alignTranslatedCues(List<String> source, String result) {
+  final rows = const LineSplitter().convert(result);
+  if (rows.length != source.length || rows.any((row) => row.trim().isEmpty)) {
+    throw const FormatException('译文行数与字幕不匹配');
+  }
+  if (!TranslationService.isCacheable(source.join('\n'), rows.join('\n'))) {
+    throw const FormatException('未获得有效译文');
+  }
+  return rows;
+}
 
 String resolveOnlineLyricUrl({
   required dynamic lyricFile,
@@ -127,12 +140,41 @@ class LyricState {
   bool get isTranslated => translatedLyrics != null;
 
   /// 用于显示的歌词列表（翻译后 > 原文，均应用时间轴偏移）
-  List<LyricLine> get displayLyrics {
+  // One adjusted list per immutable state, shared across playback ticks.
+  late final List<LyricLine> displayLyrics = _displayLyrics();
+
+  List<LyricLine> _displayLyrics() {
     final source = (showTranslated && translatedLyrics != null)
         ? translatedLyrics!
         : lyrics;
     if (timelineOffset == Duration.zero) return source;
     return source.map((lyric) => lyric.applyOffset(timelineOffset)).toList();
+  }
+
+  Duration? resolveSearchHit(
+    LyricState snapshot,
+    int index,
+    Duration? duration,
+  ) {
+    if (isLoading || index < 0 || index >= snapshot.lyrics.length) return null;
+    // Live translations replace text and earlier cues can shift the index.
+    final start = snapshot.lyrics[index].startTime;
+    final current = lyrics.indexWhere((line) => line.startTime == start);
+    if (current < 0) return null;
+    final time = seekTime(current, null);
+    if (duration != null && duration > Duration.zero && time > duration) {
+      return null;
+    }
+    return time;
+  }
+
+  Duration seekTime(int index, Duration? duration) {
+    final start = lyrics[index].startTime + timelineOffset;
+    if (start.isNegative) return Duration.zero;
+    if (duration != null && duration > Duration.zero && start > duration) {
+      return duration;
+    }
+    return start;
   }
 
   /// 判断歌词是否需要翻译（大部分字符已经是当前语言则不需要）
@@ -328,8 +370,8 @@ class LyricController extends StateNotifier<LyricState> {
 
       String? content;
 
-      // 1. 先尝试从缓存加载（包括下载文件和缓存文件）
-      final cachedContent = await CacheService.getCachedTextContent(
+      // 1. 先尝试从本地字幕加载（包括下载文件和本地字幕持久化目录，不计入缓存）
+      final cachedContent = await CacheService.getLocalSubtitleContent(
         workId: workId,
         hash: hash,
         fileName: fileName,
@@ -337,10 +379,10 @@ class LyricController extends StateNotifier<LyricState> {
       if (!_isCurrentLoadRequest(requestId)) return;
 
       if (cachedContent != null) {
-        _log.captureOutput('[Lyric] 从缓存加载字幕: $hash');
+        _log.captureOutput('[Lyric] 从本地字幕加载: $hash');
         content = cachedContent;
       } else {
-        // 2. 缓存未命中，从网络下载
+        // 2. 本地未命中，从网络下载
         _log.captureOutput('[Lyric] 从网络下载字幕: $hash');
         final dio = Dio();
         final response = await dio.get<List<int>>(
@@ -363,8 +405,8 @@ class LyricController extends StateNotifier<LyricState> {
           _log.captureOutput('[Lyric] 网络字幕编码: $encoding');
           content = decodedContent;
 
-          // 3. 缓存字幕内容
-          await CacheService.cacheTextContent(
+          // 3. 保存到本地字幕目录（不计入缓存）
+          await CacheService.saveLocalSubtitleContent(
             workId: workId,
             hash: hash,
             content: content,
@@ -693,7 +735,8 @@ class LyricController extends StateNotifier<LyricState> {
       for (int i = 0; i < sourceLyrics.length; i++) {
         final text = sourceLyrics[i].text;
         if (text.isNotEmpty && text != '♪ - ♪') {
-          textsToTranslate.add(text);
+          // Keep multiline WebVTT cues in one row of the translation batch.
+          textsToTranslate.add(text.replaceAll(RegExp(r'[\r\n]+'), ' '));
           indexMap.add(i);
         }
       }
@@ -710,6 +753,7 @@ class LyricController extends StateNotifier<LyricState> {
       final joinedText = textsToTranslate.join(separator);
       final translatedText = await translationService.translateLongText(
         joinedText,
+        preserveCueRows: true,
         onProgress: (current, total) {
           if (_isCurrentTranslationRequest(requestId)) {
             state = state.copyWith(
@@ -729,18 +773,10 @@ class LyricController extends StateNotifier<LyricState> {
         return null;
       }
 
-      // 将翻译结果按换行符拆回逐行，映射回原歌词
-      final translatedTexts = translatedText.split(separator);
-      if (translatedTexts.length > textsToTranslate.length) {
-        final overflow = translatedTexts.skip(textsToTranslate.length - 1);
-        translatedTexts
-          ..removeRange(textsToTranslate.length - 1, translatedTexts.length)
-          ..add(overflow.join(' '));
-      } else if (translatedTexts.length < textsToTranslate.length) {
-        for (var i = translatedTexts.length; i < textsToTranslate.length; i++) {
-          translatedTexts.add(textsToTranslate[i]);
-        }
-      }
+      final translatedTexts = alignTranslatedCues(
+        textsToTranslate,
+        translatedText,
+      );
 
       // 构建翻译后的歌词列表（保留原时间戳）
       final translated = List<LyricLine>.from(sourceLyrics);
@@ -1037,7 +1073,7 @@ class LyricController extends StateNotifier<LyricState> {
 
       final fileName = lyricFile['title'] ?? lyricFile['name'];
       final cachedContent = effectiveWorkId != null
-          ? await CacheService.getCachedTextContent(
+          ? await CacheService.getLocalSubtitleContent(
               workId: effectiveWorkId,
               hash: hash,
               fileName: fileName,
@@ -1046,10 +1082,10 @@ class LyricController extends StateNotifier<LyricState> {
       if (!_isCurrentLoadRequest(requestId)) return;
 
       if (cachedContent != null) {
-        _log.captureOutput('[Lyric] 手动加载 - 从缓存加载字幕: $hash');
+        _log.captureOutput('[Lyric] 手动加载 - 从本地字幕加载: $hash');
         content = cachedContent;
       } else {
-        // 2. 缓存未命中，从网络下载
+        // 2. 本地未命中，从网络下载
         _log.captureOutput('[Lyric] 手动加载 - 从网络下载字幕: $hash');
         final dio = Dio();
         final response = await dio.get<List<int>>(
@@ -1072,9 +1108,9 @@ class LyricController extends StateNotifier<LyricState> {
           _log.captureOutput('[Lyric] 手动加载 - 网络字幕编码: $encoding');
           content = decodedContent;
 
-          // 3. 缓存字幕内容
+          // 3. 保存到本地字幕目录（不计入缓存）
           if (effectiveWorkId != null) {
-            await CacheService.cacheTextContent(
+            await CacheService.saveLocalSubtitleContent(
               workId: effectiveWorkId,
               hash: hash,
               content: content,
@@ -1371,7 +1407,7 @@ final lyricAutoLoaderProvider = Provider<void>((ref) {
 
 // 当前字幕文本 Provider（根据播放位置）
 final currentLyricTextProvider = Provider<String?>((ref) {
-  final lyricState = ref.watch(lyricControllerProvider);
+  final lyricState = ref.watch(playerLyricsProvider);
   final position = ref.watch(positionProvider);
 
   if (lyricState.lyrics.isEmpty) return null;

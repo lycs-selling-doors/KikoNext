@@ -50,7 +50,7 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
                           int languageId, int textNormId, double sampleScale) {}
 
     private record Loaded(AsrModelManager.ModelFiles files, int threads, OrtSession session, Layout layout,
-                          List<String> tokens, Cmvn cmvn, long loadMs) {}
+                          List<String> tokens, Cmvn cmvn, long loadMs, NanoTranscriber nano) {}
 
     record Cmvn(float[] shift, float[] scale) {
         int dimension() { return shift.length; }
@@ -68,8 +68,9 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
     private final Consumer<Map<String, Object>> emit;
     private final java.util.concurrent.ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private volatile Loaded loaded;
-    private ScheduledFuture<?> idle;
-    private long generation;
+    private final Object idleLock = new Object();
+    private ScheduledFuture<?> idleTask;
+    private long idleGeneration;
 
     OnnxAsrEngine(AsrModelManager models, AsrSettingsStore settings, AsrRuntimeLog log,
                   Consumer<Map<String, Object>> emit) {
@@ -109,6 +110,14 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
         if (loaded != null && loaded.files().equals(files) && loaded.threads() == threads) return loaded;
         closeSession();
         long start = System.nanoTime();
+        if (AsrModelManager.NANO_ID.equals(files.entry().id())) {
+            var nano = new NanoTranscriber(files, threads);
+            loaded = new Loaded(files, threads, null, null, List.of(), null,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), nano);
+            log.add("INFO", "模型", "已加载 · ONNX · " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + " ms");
+            publish();
+            return loaded;
+        }
         var tokens = readTokens(files.tokens());
         OrtSession session = open(files.main(), threads);
         boolean success = false;
@@ -122,8 +131,9 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
             }
             checkpoint.run();
             loaded = new Loaded(files, threads, session, layout, tokens, cmvn,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), null);
             success = true;
+            log.add("INFO", "模型", "已加载 · ONNX · " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) + " ms");
             publish();
             return loaded;
         } finally {
@@ -203,8 +213,7 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
             if (isInteger(info) && dims.length <= 2 && (name.contains("len") || name.equals("token_num"))) {
                 outputLength = entry.getKey();
             }
-            if (info.type != OnnxJavaType.FLOAT && info.type != OnnxJavaType.FLOAT16
-                    && info.type != OnnxJavaType.BFLOAT16) continue;
+            if (info.type != OnnxJavaType.FLOAT) continue;
             if ((dims.length != 2 && dims.length != 3) || (dims.length == 3 && (dims[0] > 1 || dims[0] == 0))
                     || dims[dims.length - 1] == 0 || dims[dims.length - 1] == 1) continue;
             int candidate = name.contains("logit") || name.contains("ctc") || name.contains("am_scores") ? 2
@@ -215,7 +224,7 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
                 output = info;
             }
         }
-        if (output == null) throw new IOException("Expected [T,V] or [1,T,V] float logits from the ONNX model");
+        if (output == null) throw new IOException("Expected [T,V] or [1,T,V] FLOAT (32-bit) logits from the ONNX model");
         var metadata = session.getMetadata().getCustomMetadata();
         double sampleScale = "0".equals(metadata.get("normalize_samples")) ? 32768 : 1;
         return new Layout(speech, features, (int) dimension, transposed, controls, logits, outputLength, output,
@@ -265,6 +274,10 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
 
     private static Recognition recognize(Loaded model, byte[] pcm, Runnable checkpoint) throws IOException, OrtException {
         long start = System.nanoTime();
+        if (model.nano() != null) {
+            String text = model.nano().recognize(pcm, checkpoint);
+            return new Recognition(text, (System.nanoTime() - start) / 1e9, true);
+        }
         var layout = model.layout();
         var cmvn = model.cmvn();
         float[][] features = fbank(pcm, layout.sampleScale(), checkpoint);
@@ -553,31 +566,38 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
         var previous = loaded;
         if (previous == null) return;
         loaded = null;
-        try { previous.session().close(); }
+        log.add("INFO", "模型", "关闭会话 · ONNX");
+        try { if (previous.nano() != null) previous.nano().close(); else previous.session().close(); }
         catch (OrtException failure) { log.add("WARN", BACKEND, "Could not close the ONNX session"); }
         publish();
     }
 
-    synchronized void refreshIdleTimer() {
-        stopIdle();
-        scheduleIdle();
-    }
+    void refreshIdleTimer() { scheduleIdle(); }
 
     private void stopIdle() {
-        generation++;
-        if (idle != null) idle.cancel(false);
-        idle = null;
+        synchronized (idleLock) {
+            idleGeneration++;
+            if (idleTask != null) idleTask.cancel(false);
+            idleTask = null;
+        }
     }
 
     private void scheduleIdle() {
-        int delay = settings.get().idleUnloadMinutes();
-        if (loaded == null || delay == 0) return;
-        long scheduled = generation;
-        idle = timer.schedule(() -> {
-            synchronized (this) {
-                if (generation == scheduled) unload();
-            }
-        }, delay, TimeUnit.MINUTES);
+        synchronized (idleLock) {
+            stopIdle();
+            int minutes = settings.get().idleUnloadMinutes();
+            if (loaded == null || minutes == 0) return;
+            long generation = idleGeneration;
+            idleTask = timer.schedule(() -> {
+                synchronized (this) {
+                    synchronized (idleLock) {
+                        if (generation != idleGeneration) return;
+                    }
+                    log.add("INFO", "模型", "空闲超时 · " + minutes + " 分钟");
+                    unload();
+                }
+            }, minutes, TimeUnit.MINUTES);
+        }
     }
 
     private void publish() { emit.accept(Map.of("type", "runtime_update", "runtime", runtimeInfo())); }

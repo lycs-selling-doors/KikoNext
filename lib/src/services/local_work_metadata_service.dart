@@ -491,7 +491,7 @@ class LocalWorkMetadataService {
 
   static Future<int?> _defaultFileLength(File file) async {
     try {
-      return file.length();
+      return await file.length();
     } catch (_) {
       return null;
     }

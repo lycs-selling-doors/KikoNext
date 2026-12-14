@@ -887,25 +887,6 @@ class _LocalDownloadsScreenState extends ConsumerState<LocalDownloadsScreen>
                     fit: StackFit.expand,
                     children: [
                       _buildCover(workId, work, host, token, firstTask),
-                      // 底部渐变遮罩，提升文字可读性
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          height: 60,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.7),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),

@@ -16,9 +16,59 @@ import static org.junit.Assert.*;
 public class AsrSettingsAndModelV011Test {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test public void nanoBundlesRequireExactlyFourLocalFiles() throws Exception {
+        for (String last : List.of("tokens.txt", "../tokens.txt", "other")) {
+            var data = new java.io.ByteArrayOutputStream();
+            try (var zip = new java.util.zip.ZipOutputStream(data)) {
+                for (String name : List.of("encoder.onnx", "decoder.onnx", "nemo128.onnx", last)) {
+                    zip.putNextEntry(new java.util.zip.ZipEntry(name));
+                    zip.write(1);
+                    zip.closeEntry();
+                }
+            }
+            var dest = temporary.newFolder().toPath();
+            var stream = new java.io.ByteArrayInputStream(data.toByteArray());
+            if (last.equals("tokens.txt")) {
+                AsrModelManager.extractNano(stream, dest);
+                assertTrue(Files.exists(dest.resolve(last)));
+            } else {
+                assertThrows(java.io.IOException.class, () -> AsrModelManager.extractNano(stream, dest));
+            }
+        }
+    }
+
+    @Test public void nanoJoinsJapaneseAndByteFallback() {
+        assertEquals("雨。", NanoTranscriber.decode(List.of(0,1,2,3),
+                List.of("▁雨", "<0xE3>", "<0x80>", "<0x82>")));
+    }
+
     private static final CpuTopology.Snapshot TOPOLOGY = new CpuTopology.Snapshot(CpuTopology.classifyCores(List.of(
             new CpuTopology.RawCore(0, 100, 200, false), new CpuTopology.RawCore(1, 100, 200, true),
             new CpuTopology.RawCore(2, 100, 200, true), new CpuTopology.RawCore(3, 200, 300, true))), true);
+
+    @Test public void silentBatchSurvivesSettingsRoundTripAndOverrideReset() {
+        var balanced = settings("balanced");
+        var args = balanced.toMap();
+        args.put("performancePreset", "silent_background");
+        var silent = balanced.updated(args);
+        assertEquals(256, silent.toMap().get("batchSize"));
+        var roundTrip = silent.updated(silent.toMap());
+        assertNull(roundTrip.batchOverride());
+        assertEquals(256, roundTrip.resolveEffectiveConfig(TOPOLOGY).batchSize());
+        var custom = silent.updated(Map.of("batchSize", 768));
+        assertEquals(custom, custom.updated(custom.toMap()));
+        assertNull(custom.updated(Collections.singletonMap("batchSize", null)).batchOverride());
+        assertNull(custom.updated(Map.of("batchSize", 256)).batchOverride());
+        assertEquals(512, roundTrip.updated(Map.of("performancePreset", "balanced")).batchSize());
+    }
+
+    @Test public void healthyHtpFailsOnlyAfterExplicitZeroLayerReport() throws Exception {
+        var zero = new LlamaAsrEngine.Layers(0, 25);
+        assertThrows(java.io.IOException.class, () -> LlamaAsrEngine.healthReady("HTP0", zero));
+        assertTrue(LlamaAsrEngine.healthReady("CPU", zero));
+        assertFalse(LlamaAsrEngine.healthReady("HTP0", new LlamaAsrEngine.Layers(0, 0)));
+        assertTrue(LlamaAsrEngine.healthReady("HTP0", new LlamaAsrEngine.Layers(1, 25)));
+    }
 
     @Test public void silentPresetPinsTwoLittleCoresAndPreservesHtpSelection() {
         var silent = settings("silent_background");
@@ -26,7 +76,7 @@ public class AsrSettingsAndModelV011Test {
         assertEquals(new AsrSettingsStore.EffectiveConfig(2, 256, 128, 2048, 256, 10, 250, "little_2", "0x6"),
                 effective);
         assertEquals("HTP0", silent.backendMode());
-        assertEquals(512, silent.batchSize());
+        assertEquals(256, silent.batchSize());
         assertEquals("auto", silent.toMap().get("cpuAffinityMode"));
         assertEquals(300, settings("foreground").resolveEffectiveConfig(TOPOLOGY).bulkGapMillis());
         assertEquals(0, settings("balanced").resolveEffectiveConfig(TOPOLOGY).bulkGapMillis());
@@ -50,7 +100,8 @@ public class AsrSettingsAndModelV011Test {
 
     @Test public void catalogPreservesPinnedEntryAndDefinesUnpinnedImportSlot() {
         var entries = AsrModelManager.builtinModels();
-        assertEquals(2, entries.size());
+        assertEquals(3, entries.size());
+        assertEquals(AsrModelManager.NANO_ID, entries.get(2).id());
         assertEquals(AsrModelManager.MAIN, entries.get(0).main());
         assertEquals(AsrModelManager.MMPROJ, entries.get(0).mmproj());
         var larger = entries.get(1);

@@ -7,7 +7,10 @@ import 'package:charset/charset.dart';
 class EncodingUtils {
   /// 检测编码并解码字节数组
   /// 返回 (解码后的字符串, 检测到的编码名称)
-  static (String content, String encoding) decodeBytes(List<int> bytes) {
+  static (String content, String encoding) decodeBytes(
+    List<int> bytes, {
+    bool preferJapanese = false,
+  }) {
     // 1. 检查 UTF-16LE BOM (FF FE)
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
       try {
@@ -66,6 +69,19 @@ class EncodingUtils {
       return (decoded, 'UTF-8');
     } catch (e) {
       // UTF-8 解码失败，继续尝试其他编码
+    }
+
+    // Shift-JIS kana can also form valid GBK pairs.
+    if (preferJapanese) {
+      try {
+        final text = shiftJis.decode(bytes);
+        if (!text.contains('\uFFFD') &&
+            RegExp(r'[\u3041-\u3096\u30a1-\u30fa]').hasMatch(text)) {
+          return (text, 'Shift-JIS');
+        }
+      } catch (_) {
+        // Continue with normal encoding detection.
+      }
     }
 
     // 5. 尝试 GBK 解码（简体中文）

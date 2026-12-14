@@ -117,8 +117,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final dockExtent = LiquidGlassDockScope.extentOf(context);
     final cards = [
       _buildAccountCard(context),
-      _buildDownloadAndCacheCard(context),
       _buildAppearanceAndAboutCard(context),
+      _buildDownloadAndCacheCard(context),
     ];
 
     return Scaffold(
@@ -190,7 +190,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.manage_accounts,
           title: S.of(context).accountManagement,
-          subtitle: S.of(context).accountManagementSubtitle,
+
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -226,7 +226,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           SettingsNavigationTile(
             icon: Icons.security,
             title: S.of(context).permissionManagement,
-            subtitle: S.of(context).permissionManagementSubtitle,
+
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -372,7 +372,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.folder_outlined,
           title: S.of(context).downloadPath,
-          subtitle: S.of(context).downloadPathSubtitle,
+
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -386,6 +386,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           title: S.of(context).cacheManagement,
           subtitle: S.of(context).currentCache(_cacheSize),
           onTap: _showCacheManagementDialog,
+        ),
+        ExpansionTile(
+          key: const PageStorageKey('settings-tools'),
+          title: const Text('更多工具'),
+          leading: const Icon(Icons.tune_rounded),
+          children: [
+            SettingsNavigationTile(
+              icon: Icons.article_outlined,
+              title: S.of(context).logTitle,
+
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (context) => const LogScreen()),
+                );
+              },
+            ),
+          ],
         ),
       ],
     );
@@ -434,7 +451,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.palette,
           title: S.of(context).themeSettings,
-          subtitle: S.of(context).themeSettingsSubtitle,
+
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
@@ -471,7 +488,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.dashboard_customize,
           title: S.of(context).uiSettings,
-          subtitle: S.of(context).uiSettingsSubtitle,
+
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (context) => const UiSettingsScreen()),
@@ -481,23 +498,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SettingsNavigationTile(
           icon: Icons.tune,
           title: S.of(context).preferenceSettings,
-          subtitle: S.of(context).preferenceSettingsSubtitle,
+
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (context) => const PreferencesScreen(),
               ),
             );
-          },
-        ),
-        SettingsNavigationTile(
-          icon: Icons.article_outlined,
-          title: S.of(context).logTitle,
-          subtitle: S.of(context).logSubtitle,
-          onTap: () {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (context) => const LogScreen()));
           },
         ),
         Consumer(
@@ -533,7 +540,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
               title: S.of(context).aboutTitle,
-              subtitle: S.of(context).aboutSubtitle,
+
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

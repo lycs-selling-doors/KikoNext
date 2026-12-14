@@ -767,8 +767,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
         ],
       ),
       const SizedBox(height: 12),
-      ..._buildPopularTags(tags, locale, theme),
-      const SizedBox(height: 12),
+
       if (!isLandscape && _showAdvancedFilters) ...[
         const Divider(),
         const SizedBox(height: 8),
@@ -782,10 +781,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
           label: Text(S.of(context).search),
           style: FilledButton.styleFrom(
             minimumSize: const Size.fromHeight(48),
-            shape: const StadiumBorder(),
           ),
         ),
       ),
+      const SizedBox(height: 20),
+      ..._buildPopularTags(tags, locale, theme),
       // 搜索历史
       ..._buildSearchHistory(theme),
     ];

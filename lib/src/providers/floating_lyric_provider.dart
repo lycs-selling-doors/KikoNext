@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import 'dart:io';
+import 'live_subtitle_provider.dart';
 import '../services/floating_lyric_service.dart';
 import '../services/audio_player_service.dart';
 import '../services/log_service.dart';
@@ -146,7 +147,7 @@ class FloatingLyricEnabledNotifier extends StateNotifier<bool> {
   StreamSubscription? _trackSubscription;
   StreamSubscription? _closeSubscription;
   ProviderSubscription? _lyricStateSubscription;
-  String? _lastTrackId;
+  (String, String, int?)? _lastTrack;
 
   FloatingLyricEnabledNotifier(this.ref) : super(false) {
     _load();
@@ -307,9 +308,10 @@ class FloatingLyricEnabledNotifier extends StateNotifier<bool> {
     _trackSubscription =
         AudioPlayerService.instance.currentTrackStream.listen((track) {
       _log.captureOutput(
-          '[FloatingLyric] 收到音轨事件: id=${track?.id}, title=${track?.title}, lastId=$_lastTrackId');
-      if (track?.id != _lastTrackId) {
-        _lastTrackId = track?.id;
+          '[FloatingLyric] 收到音轨事件: id=${track?.id}, title=${track?.title}, lastId=${_lastTrack?.$1}');
+      final identity = track == null ? null : (track.id, track.url, track.workId);
+      if (identity != _lastTrack) {
+        _lastTrack = identity;
         _log.captureOutput('[FloatingLyric] ✓ 音轨切换确认: ${track?.title}');
         // 音轨切换时先显示"加载中"
         FloatingLyricService.instance.updateText('♪ 加载字幕中 ♪');
@@ -336,19 +338,9 @@ class FloatingLyricEnabledNotifier extends StateNotifier<bool> {
 
     // 监听字幕状态变化 - 当字幕加载完成或变化时更新
     _lyricStateSubscription = ref.listen<LyricState>(
-      lyricControllerProvider,
-      (previous, next) {
-        // 当字幕加载完成（isLoading 从 true 变为 false）时更新
-        if (previous?.isLoading == true && next.isLoading == false) {
-          _log.captureOutput('[FloatingLyric] 字幕加载完成，更新悬浮窗');
-          _updateLyricInBackground();
-        }
-        // 或者字幕内容发生变化时也更新
-        else if (previous?.lyrics != next.lyrics && !next.isLoading) {
-          _log.captureOutput('[FloatingLyric] 字幕内容变化，更新悬浮窗');
-          _updateLyricInBackground();
-        }
-      },
+      playerLyricsProvider,
+      (_, next) => _updateLyricInBackground(),
+      fireImmediately: true,
     );
   }
 
@@ -367,7 +359,7 @@ class FloatingLyricEnabledNotifier extends StateNotifier<bool> {
   /// 在后台更新字幕（不依赖 Provider watch）
   void _updateLyricInBackground() {
     final isPlaying = AudioPlayerService.instance.playing;
-    final lyricState = ref.read(lyricControllerProvider);
+    final lyricState = ref.read(playerLyricsProvider);
     final currentPosition = AudioPlayerService.instance.position;
 
     String displayText;

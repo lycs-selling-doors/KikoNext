@@ -23,6 +23,7 @@ import 'src/screens/main_screen.dart';
 import 'src/widgets/desktop_floating_lyric.dart';
 import 'src/utils/theme.dart';
 import 'src/services/storage_service.dart';
+import 'src/screens/first_run_screen.dart';
 import 'src/services/proxy_config.dart';
 import 'src/services/account_database.dart';
 import 'src/services/cache_service.dart';
@@ -52,9 +53,9 @@ void _setEnv(String key, String value) {
     try {
       final setEnvironmentVariable = ffi.DynamicLibrary.open('kernel32.dll')
           .lookupFunction<
-              ffi.Int32 Function(ffi.Pointer<Utf16>, ffi.Pointer<Utf16>),
-              int Function(ffi.Pointer<Utf16>,
-                  ffi.Pointer<Utf16>)>('SetEnvironmentVariableW');
+            ffi.Int32 Function(ffi.Pointer<Utf16>, ffi.Pointer<Utf16>),
+            int Function(ffi.Pointer<Utf16>, ffi.Pointer<Utf16>)
+          >('SetEnvironmentVariableW');
       setEnvironmentVariable(keyNative, valueNative);
     } finally {
       calloc.free(keyNative);
@@ -64,9 +65,11 @@ void _setEnv(String key, String value) {
     final keyNative = key.toNativeUtf8();
     final valueNative = value.toNativeUtf8();
     try {
-      final setenv = ffi.DynamicLibrary.process().lookupFunction<
-          ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Int32),
-          int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, int)>('setenv');
+      final setenv = ffi.DynamicLibrary.process()
+          .lookupFunction<
+            ffi.Int32 Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Int32),
+            int Function(ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, int)
+          >('setenv');
       setenv(keyNative, valueNative, 1);
     } finally {
       calloc.free(keyNative);
@@ -191,7 +194,8 @@ video=no
 sub-auto=no
 ''';
       } else if (Platform.isLinux) {
-        configContent = '''
+        configContent =
+            '''
 audio-spdif=ac3,dts,eac3
 volume-max=400
 log-file=${p.join(configDir.path, 'mpv_debug.log')}
@@ -200,7 +204,8 @@ video=no
 sub-auto=no
 ''';
       } else {
-        configContent = '''
+        configContent =
+            '''
 ao=coreaudio
 audio-exclusive=yes
 audio-spdif=ac3,dts,eac3
@@ -228,7 +233,8 @@ video=no
 sub-auto=no
 ''';
       } else {
-        configContent = '''
+        configContent =
+            '''
 volume-max=400
 log-file=${p.join(configDir.path, 'mpv_debug.log')}
 msg-level=all=v
@@ -237,8 +243,9 @@ sub-auto=no
 ''';
       }
       await configFile.writeAsString(configContent);
-      LogService.instance
-          .captureOutput('[Audio] Updated mpv.conf: Video Disabled');
+      LogService.instance.captureOutput(
+        '[Audio] Updated mpv.conf: Video Disabled',
+      );
     }
   } catch (e) {
     LogService.instance.captureOutput('[Audio] Error configuring mpv: $e');
@@ -276,10 +283,7 @@ void main(List<String> args) async {
     // Initialize window manager for the new window
     await windowManager.ensureInitialized();
 
-    runApp(DesktopFloatingLyric(
-      windowId: windowId,
-      arguments: argument,
-    ));
+    runApp(DesktopFloatingLyric(windowId: windowId, arguments: argument));
     return;
   }
 
@@ -446,8 +450,9 @@ class _KikoeruAppState extends ConsumerState<KikoeruApp>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      PlaybackHistoryService.instance
-          .flushNow(reason: FlushReason.appBackground);
+      PlaybackHistoryService.instance.flushNow(
+        reason: FlushReason.appBackground,
+      );
       AudioPlayerService.instance.persistPlaybackPosition();
     }
   }
@@ -509,12 +514,12 @@ class _KikoeruAppState extends ConsumerState<KikoeruApp>
         // 根据用户设置决定是否使用动态颜�?
         final ColorScheme? lightScheme =
             themeSettings.colorSchemeType == ColorSchemeType.dynamic
-                ? lightDynamic
-                : null;
+            ? lightDynamic
+            : null;
         final ColorScheme? darkScheme =
             themeSettings.colorSchemeType == ColorSchemeType.dynamic
-                ? darkDynamic
-                : null;
+            ? darkDynamic
+            : null;
 
         // 根据用户设置决定主题模式
         final requestedMode = switch (themeSettings.themeMode) {
@@ -553,14 +558,32 @@ class _KikoeruAppState extends ConsumerState<KikoeruApp>
     );
   }
 
+  bool _guideDone = false;
+
   Widget _buildHomeScreen() {
+    final restore = ref.watch(sessionRestoreProvider);
+    if (restore.isLoading) return const StartupScreen();
     final authState = ref.watch(authProvider);
 
     // 如果有用户信息（包括离线模式），显示主页
     // 这样用户可以访问本地下载的内�?
     if (authState.currentUser != null) {
+      if (!_guideDone && StorageService.getBool('guide_seen_v1') != true) {
+        _guideDone = true;
+        StorageService.setBool('guide_seen_v1', true);
+      }
       return const MainScreen();
     } else {
+      if (StorageService.getBool('guide_seen_v1') != true &&
+          StorageService.getString('server_host') == null &&
+          !_guideDone) {
+        return FirstRunScreen(
+          onDone: () {
+            StorageService.setBool('guide_seen_v1', true);
+            setState(() => _guideDone = true);
+          },
+        );
+      }
       return const LoginScreen();
     }
   }

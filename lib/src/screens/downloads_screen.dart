@@ -276,11 +276,12 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             const SizedBox(height: 4),
             LinearProgressIndicator(
               value: task.progress,
-              backgroundColor: Colors.grey[300],
+              backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius:BorderRadius.circular(3),
             ),
             const SizedBox(height: 4),
             Text(
-              '${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes!)} (${(task.progress * 100).toStringAsFixed(1)}%)',
+              '${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes!)} (${(task.progress * 100).round()}%)',
               style: const TextStyle(fontSize: 11),
             ),
           ],
@@ -288,7 +289,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             const SizedBox(height: 4),
             Text(
               S.of(context).errorWithMessage(task.error!),
-              style: const TextStyle(fontSize: 11, color: Colors.red),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.error),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),

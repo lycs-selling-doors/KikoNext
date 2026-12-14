@@ -2,12 +2,19 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import 'log_service.dart';
+import 'secure_storage_service.dart';
 
 class StorageService {
   static late Box _settingsBox;
   static late Box _userBox;
   static late Box _cacheBox;
   static late SharedPreferences _prefs;
+  static bool _initialized = false;
+
+  static bool get isInitialized => _initialized;
+
+  static SecureStorageService get _secure => SecureStorageService(_prefs);
+  static const _userSecrets = {'password', 'token', 'serverCookie'};
 
   static Future<void> init() async {
     // Initialize Hive boxes
@@ -17,6 +24,14 @@ class StorageService {
 
     // Initialize SharedPreferences
     _prefs = await SharedPreferences.getInstance();
+    for (final key in SecureStorageService.keys) {
+      await SecureStorageService.migrateFromPrefs(_prefs, key);
+    }
+    final user = getMap('current_user');
+    if (user != null && _userSecrets.any(user.containsKey)) {
+      await setMap('current_user', user);
+    }
+    _initialized = true;
   }
 
   // Settings
@@ -68,10 +83,15 @@ class StorageService {
 
   // SharedPreferences methods
   static Future<void> setString(String key, String value) async {
+    if (SecureStorageService.keys.contains(key)) {
+      await _secure.write(key, value);
+      return;
+    }
     await _prefs.setString(key, value);
   }
 
   static String? getString(String key) {
+    if (SecureStorageService.keys.contains(key)) return _secure.cached(key);
     return _prefs.getString(key);
   }
 
@@ -92,11 +112,18 @@ class StorageService {
   }
 
   static Future<void> remove(String key) async {
+    if (SecureStorageService.keys.contains(key)) {
+      await _secure.delete(key);
+      return;
+    }
     await _prefs.remove(key);
   }
 
   static Future<void> clear() async {
     await _prefs.clear();
+    for (final key in SecureStorageService.keys) {
+      await _secure.delete(key);
+    }
   }
 
   // Get SharedPreferences instance
@@ -106,7 +133,11 @@ class StorageService {
 
   // JSON Map methods for complex objects
   static Future<void> setMap(String key, Map<String, dynamic> value) async {
-    await _prefs.setString(key, jsonEncode(value));
+    if (key == 'current_user') {
+      value = Map.of(value)
+        ..removeWhere((field, _) => _userSecrets.contains(field));
+    }
+    await setString(key, jsonEncode(value));
   }
 
   static Map<String, dynamic>? getMap(String key) {

@@ -8,6 +8,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Proxy;
 import java.nio.file.Files;
 import java.util.Map;
@@ -18,6 +21,86 @@ import static org.junit.Assert.*;
 
 public class AsrModelManagerTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
+
+    @Test public void customVadLimitAppliesWhileStreaming() throws Exception {
+        assertEquals(32L << 20, AsrModelManager.MAX_VAD_BYTES);
+        var source = new InputStream() {
+            long remaining = AsrModelManager.MAX_VAD_BYTES;
+            @Override public int read() { throw new AssertionError(); }
+            @Override public int read(byte[] buffer, int off, int len) {
+                if (remaining == 0) return -1;
+                int count = (int) Math.min(remaining, len);
+                remaining -= count;
+                return count;
+            }
+        };
+        var sink = OutputStream.nullOutputStream();
+        AsrModelManager.copyImport(source, sink, null, AsrModelManager.MAX_VAD_BYTES);
+        source.remaining = AsrModelManager.MAX_VAD_BYTES + 1;
+        IOException error = assertThrows(IOException.class, () ->
+                AsrModelManager.copyImport(source, sink, null, AsrModelManager.MAX_VAD_BYTES));
+        assertTrue(error.getMessage().contains("32 MiB"));
+    }
+
+    @Test public void nanoSwapReplacesPartialDirectoryAndRollsBackFailedMove() throws Exception {
+        var dest = temporary.newFolder("nano").toPath();
+        var stale = Files.createDirectories(dest.resolve("partial")).resolve("old.onnx");
+        Files.write(stale, new byte[]{1});
+        var stage = dest.resolveSibling("stage");
+        assertThrows(IOException.class, () -> AsrModelManager.replaceNanoDirectory(stage, dest));
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(stale));
+        Files.createDirectory(stage);
+        Files.write(stage.resolve("encoder.onnx"), new byte[]{2});
+        AsrModelManager.replaceNanoDirectory(stage, dest);
+        assertFalse(Files.exists(stale));
+        assertFalse(Files.exists(stage));
+        assertArrayEquals(new byte[]{2}, Files.readAllBytes(dest.resolve("encoder.onnx")));
+        assertArrayEquals(new String[]{"nano"}, temporary.getRoot().list());
+    }
+
+    @Test public void sweepSkipsActiveStageAndInstalledModels() throws Exception {
+        var abandoned = temporary.newFolder("nano-123").toPath();
+        Files.write(abandoned.resolve("encoder.onnx"), new byte[]{1});
+        var active = temporary.newFolder("nano-456").toPath();
+        var installed = temporary.newFolder(AsrModelManager.NANO_ID).toPath();
+        AsrModelManager.sweepNanoStages(temporary.getRoot().toPath(), active);
+        assertFalse(Files.exists(abandoned));
+        assertTrue(Files.isDirectory(active));
+        assertTrue(Files.isDirectory(installed));
+    }
+
+    @Test public void staleAudioRangeIsDiscardedBeforeRetry() throws Exception {
+        var part = temporary.newFile("audio.part");
+        Files.write(part.toPath(), "stale".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(416).addHeader("Content-Range", "bytes */5"));
+            server.enqueue(new MockResponse().setBody("fresh"));
+            var http = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build();
+            var url = server.url("/audio").toString();
+            assertThrows(IOException.class, () -> ResumableDownload.get(http, url, Map.of(), part, -1,
+                    new AtomicReference<>(), () -> {}, (bytes, total) -> {}));
+            assertFalse(part.exists());
+            ResumableDownload.get(http, url, Map.of(), part, -1, new AtomicReference<>(), () -> {}, (bytes, total) -> {});
+            assertEquals("bytes=5-", server.takeRequest().getHeader("Range"));
+            assertNull(server.takeRequest().getHeader("Range"));
+            assertEquals("fresh", new String(Files.readAllBytes(part.toPath()), java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test public void rejectsTruncatedUnpinnedGgufWithDeclaredLengthOrRange() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("GGUF").setHeader("Content-Length", 20)
+                    .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_END));
+            server.enqueue(new MockResponse().setResponseCode(206).setBody("GGUF")
+                    .addHeader("Content-Range", "bytes 0-3/20"));
+            var http = new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).readTimeout(2, TimeUnit.SECONDS).build();
+            for (int i = 0; i < 2; i++) {
+                var part = temporary.newFile();
+                assertThrows(IOException.class, () -> ResumableDownload.get(http, server.url("/qwen").toString(),
+                        Map.of(), part, -1, new AtomicReference<>(), () -> {}, (bytes, total) -> {}));
+            }
+        }
+    }
 
     @Test public void verifiesPinnedQwenCatalog() {
         assertEquals("qwen3-asr-0.6b-ja-anime-galgame-q8_0", AsrModelManager.MODEL_ID);

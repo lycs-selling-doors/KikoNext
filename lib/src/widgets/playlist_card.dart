@@ -21,37 +21,41 @@ class PlaylistCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authProvider.select(
-      (value) => (host: value.host ?? '', token: value.token ?? ''),
-    ));
+    final auth = ref.watch(
+      authProvider.select(
+        (value) => (host: value.host ?? '', token: value.token ?? ''),
+      ),
+    );
     final theme = Theme.of(context);
 
     final httpHeaders = StorageService.serverCookieHeaders;
 
     return Card(
-      elevation: 1,
-      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        child: SizedBox(
-          height: 88,
+        child: Padding(
+          padding: const EdgeInsets.all(10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // 封面图片 - 固定宽度，圆角
               Container(
-                width: 88,
-                height: 88,
+                width: 68,
+                height: 68,
                 clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: PrivacyBlurCover(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(12),
                   child: CachedNetworkImage(
-                    imageUrl:
-                        playlist.getFullCoverUrl(auth.host, token: auth.token),
+                    imageUrl: playlist.getFullCoverUrl(
+                      auth.host,
+                      token: auth.token,
+                    ),
                     httpHeaders: httpHeaders,
                     fit: BoxFit.cover,
                     placeholder: (context, url) => Container(
@@ -79,8 +83,10 @@ class PlaylistCard extends ConsumerWidget {
               // 播放列表信息
               Expanded(
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 2,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -101,20 +107,13 @@ class PlaylistCard extends ConsumerWidget {
                       // 作者和作品数量
                       Row(
                         children: [
-                          Icon(
-                            Icons.person_outline,
-                            size: 12,
-                            color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(width: 3),
                           Flexible(
                             child: Text(
                               playlist.userName,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant
                                     .withValues(alpha: 0.8),
-                                fontSize: 11,
+                                fontSize: 12,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -127,7 +126,7 @@ class PlaylistCard extends ConsumerWidget {
                               style: TextStyle(
                                 color: theme.colorScheme.onSurfaceVariant
                                     .withValues(alpha: 0.5),
-                                fontSize: 11,
+                                fontSize: 12,
                               ),
                             ),
                           ),
@@ -143,27 +142,11 @@ class PlaylistCard extends ConsumerWidget {
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant
                                   .withValues(alpha: 0.8),
-                              fontSize: 11,
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ),
-
-                      // 描述（如果有且非空）
-                      if (playlist.description.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          playlist.description,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.6),
-                            fontSize: 11,
-                            height: 1.3,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -187,8 +170,9 @@ class PlaylistCard extends ConsumerWidget {
                         child: Icon(
                           Icons.chevron_right,
                           size: 20,
-                          color: theme.colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.4),
+                          color: theme.colorScheme.onSurfaceVariant.withValues(
+                            alpha: 0.4,
+                          ),
                         ),
                       ),
               ),

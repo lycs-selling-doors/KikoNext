@@ -391,7 +391,7 @@ class FloatingToolbarLayout {
 /// Shared translucent capsule surface for toolbars that need custom content.
 class FloatingToolbarSurface extends ConsumerWidget {
   static const double backgroundOpacity = 0.94;
-  static const double _radius = 24;
+  static const double _radius = 16;
 
   const FloatingToolbarSurface({
     super.key,
@@ -438,9 +438,9 @@ class FloatingToolbarSurface extends ConsumerWidget {
         borderRadius: BorderRadius.circular(_radius),
         boxShadow: [
           BoxShadow(
-            color: theme.colorScheme.shadow.withValues(alpha: 0.16),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+            color: theme.colorScheme.shadow.withValues(alpha: 0.07),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
           ),
         ],
       ),

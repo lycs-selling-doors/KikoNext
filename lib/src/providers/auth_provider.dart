@@ -69,15 +69,15 @@ class AuthState extends Equatable {
 
   @override
   List<Object?> get props => [
-        currentUser,
-        token,
-        host,
-        isLoading,
-        error,
-        isLoggedIn,
-        authMode,
-        siteLabel,
-      ];
+    currentUser,
+    token,
+    host,
+    isLoading,
+    error,
+    isLoggedIn,
+    authMode,
+    siteLabel,
+  ];
 }
 
 class AuthNotifier extends StateNotifier<AuthState> {
@@ -91,9 +91,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final KikoeruApiService _apiService;
   final AccountDatabase _accounts = AccountDatabase.instance;
   late Future<void> _sessionOperations;
+  late final Future<void> restored;
 
   AuthNotifier(this._apiService) : super(const AuthState()) {
-    _sessionOperations = _loadCurrentUser();
+    _sessionOperations = restored = _loadCurrentUser();
   }
 
   Future<T> _runSessionOperation<T>(Future<T> Function() operation) {
@@ -114,7 +115,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
       final account = activeAccount!;
       final host = ServerUtils.normalizeServerBaseUrl(account.host);
       _publishSession(
-          account, _directUser(host, account.siteLabel, account.serverCookie));
+        account,
+        _directUser(host, account.siteLabel, account.serverCookie),
+      );
       return;
     }
 
@@ -124,8 +127,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         StorageService.getString('server_host') ?? '',
       );
       final savedUserData = StorageService.getMap('current_user');
-      final savedUser =
-          savedUserData == null ? null : User.fromJson(savedUserData);
+      final savedUser = savedUserData == null
+          ? null
+          : User.fromJson(savedUserData);
       if (token != null &&
           token.isNotEmpty &&
           host.isNotEmpty &&
@@ -133,7 +137,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
               (ServerUtils.normalizeServerBaseUrl(activeAccount.host) == host &&
                   (savedUser == null ||
                       activeAccount.username == savedUser.name)))) {
-        final account = activeAccount ??
+        final account =
+            activeAccount ??
             Account(
               username: savedUser?.name ?? '',
               password: savedUser?.password ?? '',
@@ -147,8 +152,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
         final client = _apiService.createSessionClient();
         try {
           client.init(token, host, serverCookie: account.serverCookie);
-          final user =
-              _authenticatedUser(await client.getUserInfo(), account, token);
+          final user = _authenticatedUser(
+            await client.getUserInfo(),
+            account,
+            token,
+          );
           _publishSession(account, user);
           return;
         } finally {
@@ -195,15 +203,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String? serverCookie, {
     bool silent = false,
     String? siteLabel,
-  }) =>
-      _runSessionOperation(() => _openCredentials(
-            username,
-            password,
-            host,
-            serverCookie,
-            siteLabel,
-            silent: silent,
-          ));
+  }) => _runSessionOperation(
+    () => _openCredentials(
+      username,
+      password,
+      host,
+      serverCookie,
+      siteLabel,
+      silent: silent,
+    ),
+  );
 
   Future<bool> register(
     String username,
@@ -211,15 +220,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String host, [
     String? serverCookie,
     String? siteLabel,
-  ]) =>
-      _runSessionOperation(() => _openCredentials(
-            username,
-            password,
-            host,
-            serverCookie,
-            siteLabel,
-            register: true,
-          ));
+  ]) => _runSessionOperation(
+    () => _openCredentials(
+      username,
+      password,
+      host,
+      serverCookie,
+      siteLabel,
+      register: true,
+    ),
+  );
 
   Future<bool> _openCredentials(
     String username,
@@ -272,8 +282,9 @@ class AuthNotifier extends StateNotifier<AuthState> {
         throw StateError('No token received from server');
       }
       client.init(token, host, serverCookie: account.serverCookie);
-      final userInfo =
-          response['user'] == null ? await client.getUserInfo() : response;
+      final userInfo = response['user'] == null
+          ? await client.getUserInfo()
+          : response;
       return _authenticatedUser(userInfo, account, token);
     } finally {
       client.dispose();
@@ -319,33 +330,33 @@ class AuthNotifier extends StateNotifier<AuthState> {
     String rawHost, {
     String? siteLabel,
     String? serverCookie,
-  }) =>
-      _runSessionOperation(() async {
-        if (mounted) state = state.copyWith(isLoading: true);
-        try {
-          final host = await _probeDirectConnection(rawHost, serverCookie);
-          final account = Account(
-            username: '',
-            password: '',
-            host: host,
-            serverCookie: serverCookie,
-            authMode: AccountAuthMode.noAuth,
-            siteLabel: siteLabel?.trim(),
-          );
-          await _saveAndCommitAccount(
-            account,
-            _directUser(host, account.siteLabel, serverCookie),
-          );
-          return true;
-        } catch (e) {
-          if (mounted) {
-            state = state.copyWith(
-                isLoading: false,
-                error: '免登录连接失败：${e is StateError ? e.message : e}');
-          }
-          return false;
-        }
-      });
+  }) => _runSessionOperation(() async {
+    if (mounted) state = state.copyWith(isLoading: true);
+    try {
+      final host = await _probeDirectConnection(rawHost, serverCookie);
+      final account = Account(
+        username: '',
+        password: '',
+        host: host,
+        serverCookie: serverCookie,
+        authMode: AccountAuthMode.noAuth,
+        siteLabel: siteLabel?.trim(),
+      );
+      await _saveAndCommitAccount(
+        account,
+        _directUser(host, account.siteLabel, serverCookie),
+      );
+      return true;
+    } catch (e) {
+      if (mounted) {
+        state = state.copyWith(
+          isLoading: false,
+          error: '免登录连接失败：${e is StateError ? e.message : e}',
+        );
+      }
+      return false;
+    }
+  });
 
   Future<String> _probeDirectConnection(String host, String? cookie) async {
     final result = await _apiService.probeServer(
@@ -362,23 +373,25 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   User _directUser(String host, String? label, String? cookie) => User(
-        name: label?.isNotEmpty == true ? label! : '免登录直连',
-        group: 'local',
-        host: host,
-        token: '',
-        serverCookie: cookie,
-        loggedIn: true,
-      );
+    name: label?.isNotEmpty == true ? label! : '免登录直连',
+    group: 'local',
+    host: host,
+    token: '',
+    serverCookie: cookie,
+    loggedIn: true,
+  );
 
   Future<void> _saveAndCommitAccount(Account account, User user) async {
     final accounts = await _accounts.getAllAccounts();
     final existing = accounts
-        .where((saved) =>
-            saved.username == account.username &&
-            (saved.authMode == AccountAuthMode.noAuth) ==
-                (account.authMode == AccountAuthMode.noAuth) &&
-            ServerUtils.cacheNamespaceForHost(saved.host) ==
-                ServerUtils.cacheNamespaceForHost(account.host))
+        .where(
+          (saved) =>
+              saved.username == account.username &&
+              (saved.authMode == AccountAuthMode.noAuth) ==
+                  (account.authMode == AccountAuthMode.noAuth) &&
+              ServerUtils.cacheNamespaceForHost(saved.host) ==
+                  ServerUtils.cacheNamespaceForHost(account.host),
+        )
         .firstOrNull;
     final now = DateTime.now();
     final updated = account.copyWith(
@@ -391,46 +404,57 @@ class AuthNotifier extends StateNotifier<AuthState> {
     final sessionUser = updated.authMode == AccountAuthMode.noAuth
         ? _directUser(updated.host, updated.siteLabel, updated.serverCookie)
         : user;
-    await _commitSession(updated, sessionUser, saveAccount: () async {
-      if (updated.id == null) {
-        await _accounts.createAccount(updated);
-      } else if (await _accounts.updateAccount(updated) == 0) {
-        throw StateError('账号已不存在');
-      }
-    });
+    await _commitSession(
+      updated,
+      sessionUser,
+      saveAccount: () async {
+        if (updated.id == null) {
+          await _accounts.createAccount(updated);
+        } else if (await _accounts.updateAccount(updated) == 0) {
+          throw StateError('账号已不存在');
+        }
+      },
+    );
   }
 
   Future<bool> switchAccount(Account account) => _runSessionOperation(() async {
-        if (mounted) state = state.copyWith(isLoading: true);
-        try {
-          final id = account.id;
-          final target = id == null ? null : await _accounts.getAccount(id);
-          if (target == null || id == null) throw StateError('账号已不存在');
+    if (mounted) state = state.copyWith(isLoading: true);
+    try {
+      final id = account.id;
+      final target = id == null ? null : await _accounts.getAccount(id);
+      if (target == null || id == null) throw StateError('账号已不存在');
 
-          final User user;
-          if (target.authMode == AccountAuthMode.noAuth) {
-            final host =
-                await _probeDirectConnection(target.host, target.serverCookie);
-            user = _directUser(host, target.siteLabel, target.serverCookie);
-          } else {
-            user = await _requestCredentials(target);
-          }
+      final User user;
+      if (target.authMode == AccountAuthMode.noAuth) {
+        final host = await _probeDirectConnection(
+          target.host,
+          target.serverCookie,
+        );
+        user = _directUser(host, target.siteLabel, target.serverCookie);
+      } else {
+        user = await _requestCredentials(target);
+      }
 
-          await _commitSession(target, user, saveAccount: () async {
-            if (await _accounts.setActiveAccount(id) == 0) {
-              throw StateError('账号已不存在');
-            }
-          });
-          return true;
-        } catch (e) {
-          if (mounted) {
-            state = state.copyWith(
-                isLoading: false,
-                error: '切换账号失败：${e is StateError ? e.message : e}');
+      await _commitSession(
+        target,
+        user,
+        saveAccount: () async {
+          if (await _accounts.setActiveAccount(id) == 0) {
+            throw StateError('账号已不存在');
           }
-          return false;
-        }
-      });
+        },
+      );
+      return true;
+    } catch (e) {
+      if (mounted) {
+        state = state.copyWith(
+          isLoading: false,
+          error: '切换账号失败：${e is StateError ? e.message : e}',
+        );
+      }
+      return false;
+    }
+  });
 
   Future<void> _commitSession(
     Account account,
@@ -490,8 +514,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
         final user = state.currentUser;
         if (user != null && state.authMode == AccountAuthMode.noAuth) {
-          final updated =
-              _directUser(user.host!, siteLabel, account!.serverCookie);
+          final updated = _directUser(
+            user.host!,
+            siteLabel,
+            account!.serverCookie,
+          );
           await StorageService.setMap('current_user', updated.toJson());
           if (!mounted) return;
           state = state.copyWith(currentUser: updated, siteLabel: siteLabel);
@@ -501,57 +528,56 @@ class AuthNotifier extends StateNotifier<AuthState> {
       });
 
   Future<void> updateHost(String host) => _runSessionOperation(() async {
-        if (!mounted || state.token == null) return;
-        final normalizedHost = ServerUtils.normalizeServerBaseUrl(host);
-        final cookie = state.currentUser?.serverCookie;
-        await _writeStorageString('server_cookie', cookie);
-        await StorageService.setString('server_host', normalizedHost);
-        _apiService.init(state.token, normalizedHost, serverCookie: cookie);
-        if (mounted) {
-          state = state.copyWith(
-            host: normalizedHost,
-            currentUser: state.currentUser?.copyWith(host: normalizedHost),
-          );
-        }
-      });
+    if (!mounted || state.token == null) return;
+    final normalizedHost = ServerUtils.normalizeServerBaseUrl(host);
+    final cookie = state.currentUser?.serverCookie;
+    await _writeStorageString('server_cookie', cookie);
+    await StorageService.setString('server_host', normalizedHost);
+    _apiService.init(state.token, normalizedHost, serverCookie: cookie);
+    if (mounted) {
+      state = state.copyWith(
+        host: normalizedHost,
+        currentUser: state.currentUser?.copyWith(host: normalizedHost),
+      );
+    }
+  });
 
   Future<void> logout() => _runSessionOperation(() async {
-        try {
-          await _accounts.clearActiveAccount();
-        } catch (e) {
-          _log.captureOutput('[Auth] Failed to clear active account: $e');
-        }
-        try {
-          for (final key in _sessionKeys) {
-            await StorageService.remove(key);
-          }
-        } catch (e) {
-          _log.captureOutput('[Auth] Failed to clear storage: $e');
-        }
-        _apiService.init(null, null);
-        if (mounted) state = const AuthState();
-      });
+    try {
+      await _accounts.clearActiveAccount();
+    } catch (e) {
+      _log.captureOutput('[Auth] Failed to clear active account: $e');
+    }
+    try {
+      for (final key in _sessionKeys) {
+        await StorageService.remove(key);
+      }
+    } catch (e) {
+      _log.captureOutput('[Auth] Failed to clear storage: $e');
+    }
+    _apiService.init(null, null);
+    if (mounted) state = const AuthState();
+  });
 
   Future<void> switchUser(User user) => _runSessionOperation(() async {
-        final token = user.token;
-        final host = ServerUtils.normalizeServerBaseUrl(user.host ?? '');
-        if (token == null || host.isEmpty) {
-          throw StateError('Invalid user data: missing token or host');
-        }
-        final account = Account(
-          username: user.name,
-          password: user.password ?? '',
-          host: host,
-          serverCookie: user.serverCookie,
-          authMode:
-              AccountAuthMode.forCredentials(user.name, user.password ?? ''),
-        );
-        await _commitSession(
-          account,
-          user.copyWith(host: host),
-          saveAccount: _accounts.clearActiveAccount,
-        );
-      });
+    final token = user.token;
+    final host = ServerUtils.normalizeServerBaseUrl(user.host ?? '');
+    if (token == null || host.isEmpty) {
+      throw StateError('Invalid user data: missing token or host');
+    }
+    final account = Account(
+      username: user.name,
+      password: user.password ?? '',
+      host: host,
+      serverCookie: user.serverCookie,
+      authMode: AccountAuthMode.forCredentials(user.name, user.password ?? ''),
+    );
+    await _commitSession(
+      account,
+      user.copyWith(host: host),
+      saveAccount: _accounts.clearActiveAccount,
+    );
+  });
 
   Future<List<User>> getSavedUsers() async {
     final userKeys = StorageService.getAllUserKeys();
@@ -624,3 +650,7 @@ final authTokenProvider = Provider<String?>((ref) {
 final serverHostProvider = Provider<String?>((ref) {
   return ref.watch(authProvider).host;
 });
+
+final sessionRestoreProvider = FutureProvider<void>(
+  (ref) => ref.watch(authProvider.notifier).restored,
+);

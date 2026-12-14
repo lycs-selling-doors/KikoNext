@@ -12,6 +12,8 @@ import java.net.ProxySelector
 import java.net.URI
 
 class MainActivity : AudioServiceActivity() {
+    private var secureStoragePlugin: SecureStoragePlugin? = null
+    private var lyricChannel: MethodChannel? = null
     private var floatingLyricPlugin: FloatingLyricPlugin? = null
     private var audioHapticsBridge: AudioHapticsBridge? = null
     private var subtitleDirectoryPicker: SubtitleDirectoryPicker? = null
@@ -29,7 +31,8 @@ class MainActivity : AudioServiceActivity() {
             FloatingLyricPlugin.CHANNEL
         )
         floatingLyricPlugin?.attachChannel(channel)
-        channel.setMethodCallHandler(floatingLyricPlugin)
+        lyricChannel = channel
+        secureStoragePlugin = SecureStoragePlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         audioHapticsBridge = AudioHapticsBridge(
             context = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -110,15 +113,28 @@ class MainActivity : AudioServiceActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        disposePlugins()
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     override fun onDestroy() {
-        // 不在 Activity 销毁时清理悬浮窗，以便在后台（如侧滑返回桌面）时保持显示
-        // floatingLyricPlugin?.cleanup()
+        disposePlugins()
+        super.onDestroy()
+    }
+
+    private fun disposePlugins() {
+        // Keep the overlay alive independently of the engine.
+        lyricChannel?.let { floatingLyricPlugin?.detachChannel(it) }
+        lyricChannel = null
+        floatingLyricPlugin = null
+        secureStoragePlugin?.dispose()
+        secureStoragePlugin = null
         audioHapticsBridge?.dispose()
         audioHapticsBridge = null
         subtitleDirectoryPicker?.dispose()
         subtitleDirectoryPicker = null
         localAsrPlugin?.dispose()
         localAsrPlugin = null
-        super.onDestroy()
     }
 }

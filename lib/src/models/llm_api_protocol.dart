@@ -1,3 +1,26 @@
+import 'dart:io';
+
+bool isAllowedLlmEndpoint(Uri? uri) {
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return false;
+  }
+  if (uri.scheme == 'https') return true;
+  if (uri.scheme != 'http') return false;
+  if (uri.host == 'localhost') return true;
+  final ip = InternetAddress.tryParse(uri.host);
+  if (ip == null) return false;
+  if (ip.isLoopback) return true;
+  final bytes = ip.rawAddress;
+  if (bytes.length == 16) return (bytes.first & 0xfe) == 0xfc;
+  return bytes.first == 10 ||
+      (bytes.first == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+      (bytes.first == 192 && bytes[1] == 168);
+}
+
 enum LLMApiProtocol {
   chatCompletions(
     preferenceValue: 'chat_completions',

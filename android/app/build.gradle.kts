@@ -29,8 +29,8 @@ android {
         applicationId = "com.kikonext.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.2.0"
         ndk.abiFilters += listOf("arm64-v8a")
     }
 
@@ -64,7 +64,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += listOf("**/*.so")
+            // The pinned Snapdragon CLI and libggml.so link directly to both RPC and OpenCL.
             excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
         }
     }
@@ -82,8 +82,9 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The prebuilt libraries retain their symbols in the APK. Skip the separate NDK symbol export.
             ndk.debugSymbolLevel = "none"
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
@@ -127,8 +128,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-smoothstreaming:$media3Version")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    "cpuImplementation"("com.microsoft.onnxruntime:onnxruntime-android:1.29.0")
-    "snapdragonImplementation"("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.29.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250107")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

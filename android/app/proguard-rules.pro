@@ -2,3 +2,7 @@
 -dontwarn ai.onnxruntime.**
 -keep class com.kikonext.asr.** { *; }
 -keep class com.meteor.kikoeruflutter.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-keep class * implements io.flutter.embedding.engine.plugins.FlutterPlugin { *; }
+-keep class okhttp3.** { *; }
+-keep class androidx.media3.** { *; }

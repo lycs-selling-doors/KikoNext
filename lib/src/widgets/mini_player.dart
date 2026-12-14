@@ -132,10 +132,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
           child: Consumer(
             builder: (context, ref, child) {
               final currentLyric = ref.watch(currentLyricTextProvider);
-              final lyricState = ref.watch(lyricControllerProvider);
-              final hasLyrics = lyricState.lyrics.isNotEmpty;
-              final shouldShowLyric =
-                  isPlaying && hasLyrics && currentLyric != null;
+              final shouldShowLyric = isPlaying && currentLyric != null;
               final playerHeight = shouldShowLyric ? 88.0 : 72.0;
 
               final p = context.kikoPalette;
@@ -147,7 +144,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                     : BoxDecoration(
                         color: p.mini,
                         border: Border(
-                          top: BorderSide(color: p.border, width: 1),
+                          top: BorderSide(color: p.line, width: 0.6),
                         ),
                       ),
                 clipBehavior: Clip.antiAlias,
@@ -210,18 +207,9 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                           // Lyric display (only show when playing and has lyrics)
                           Consumer(
                             builder: (context, ref, child) {
-                              final currentLyric =
-                                  ref.watch(currentLyricTextProvider);
-                              final lyricState =
-                                  ref.watch(lyricControllerProvider);
                               final lyricSettings =
                                   ref.watch(playerLyricSettingsProvider);
-                              final hasLyrics = lyricState.lyrics.isNotEmpty;
-
-                              // Only show when playing and has lyrics
-                              if (!isPlaying ||
-                                  !hasLyrics ||
-                                  currentLyric == null) {
+                              if (!shouldShowLyric) {
                                 return const SizedBox.shrink();
                               }
 
@@ -231,7 +219,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                                   vertical: 2,
                                 ),
                                 child: Text(
-                                  currentLyric,
+                                  currentLyric.replaceAll('\n', ' · '),
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
@@ -255,7 +243,7 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
                             height: 4,
                             child: SliderTheme(
                               data: SliderTheme.of(context).copyWith(
-                                trackHeight: 4,
+                                trackHeight: 2.5,
                                 thumbShape: const RoundSliderThumbShape(
                                   enabledThumbRadius: 0,
                                   disabledThumbRadius: 0,

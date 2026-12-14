@@ -159,28 +159,11 @@ class TranslationService {
     // 检查缓存
     final cachedTranslation =
         await _getCachedTranslation(text, cacheSourceLang, cacheTargetLang);
-    if (cachedTranslation != null) {
+    if (cachedTranslation != null && isCacheable(text, cachedTranslation)) {
       return cachedTranslation;
     }
 
-    // 构建尝试列表
-    final sourcesToTry = <String>[selectedSource];
-
-    // 默认回退顺序
-    final fallbackOrder = ['youdao', 'microsoft', 'google', 'llm'];
-
-    for (final source in fallbackOrder) {
-      if (source == selectedSource) continue;
-
-      // 特殊检查 LLM
-      if (source == 'llm') {
-        final apiKey = prefs.getString('llm_settings_api_key') ?? '';
-        if (apiKey.isEmpty) continue;
-      }
-
-      sourcesToTry.add(source);
-    }
-
+    final sourcesToTry = translationOrder(selectedSource);
     for (final source in sourcesToTry) {
       try {
         String result;
@@ -209,13 +192,22 @@ class TranslationService {
           result = translation.text;
         }
 
+        if (result.trim().isEmpty || result.startsWith('Error: ')) {
+          continue;
+        }
+        // Names can legitimately remain unchanged, but a failed provider
+        // may also echo the input. Never cache that response for seven days.
+        if (result.trim() == text.trim()) return text;
+
         // 如果成功且不是首选源，提示用户
         if (source != selectedSource) {
           _showFallbackNotification(source);
         }
 
         // 缓存结果
-        await _cacheTranslation(text, result, cacheSourceLang, cacheTargetLang);
+        if (isCacheable(text, result)) {
+          await _cacheTranslation(text, result, cacheSourceLang, cacheTargetLang);
+        }
 
         return result;
       } catch (e) {
@@ -226,6 +218,17 @@ class TranslationService {
 
     return text; // 所有尝试都失败，返回原文
   }
+
+  // Paid requests require an explicit engine selection.
+  static Set<String> translationOrder(String selected) =>
+      {selected, 'youdao', 'microsoft', 'google'};
+
+  static bool isCacheable(String source, String result) =>
+      result.trim().isNotEmpty &&
+      result.trim() != source.trim() &&
+      !result.startsWith('Error: ') &&
+      const LineSplitter().convert(source).length ==
+          const LineSplitter().convert(result).length;
 
   void _showFallbackNotification(String sourceName) {
     String displayName = sourceName;
@@ -294,6 +297,7 @@ class TranslationService {
   Future<String> translateLongText(
     String text, {
     String? sourceLang,
+    bool preserveCueRows = false,
     Function(int current, int total)? onProgress,
   }) async {
     if (text.isEmpty) return text;
@@ -363,9 +367,15 @@ class TranslationService {
         try {
           final translated =
               await translate(chunks[index], sourceLang: sourceLang);
+          if (preserveCueRows &&
+              const LineSplitter().convert(chunks[index]).length !=
+                  const LineSplitter().convert(translated).length) {
+            throw const FormatException('译文行数与字幕不匹配');
+          }
           results[index] = translated;
         } catch (e) {
           _log.captureOutput('Translation chunk $index failed: $e');
+          if (preserveCueRows) rethrow;
           results[index] = chunks[index];
         } finally {
           completedCount++;

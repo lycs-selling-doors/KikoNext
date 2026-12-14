@@ -133,10 +133,13 @@ class SubtitlePolishService {
 
   Future<SubtitlePolishConfigStatus> loadConfigStatus() async {
     final prefs = await SharedPreferences.getInstance();
-    return _readConfig(prefs);
+    return _readConfig(prefs, await LLMSettingsNotifier.loadApiKey(prefs));
   }
 
-  static SubtitlePolishConfigStatus _readConfig(SharedPreferences prefs) {
+  static SubtitlePolishConfigStatus _readConfig(
+    SharedPreferences prefs,
+    String apiKey,
+  ) {
     const defaults = LLMSettings();
     final savedUrl =
         prefs.getString(LLMSettingsNotifier.apiUrlPreferenceKey) ??
@@ -145,9 +148,8 @@ class SubtitlePolishService {
       prefs.getString(LLMSettingsNotifier.apiProtocolPreferenceKey),
       apiUrl: savedUrl,
     );
-    final apiKey = prefs.getString(LLMSettingsNotifier.apiKeyPreferenceKey);
     return SubtitlePolishConfigStatus(
-      hasApiKey: apiKey?.trim().isNotEmpty ?? false,
+      hasApiKey: apiKey.trim().isNotEmpty,
       model:
           prefs.getString(LLMSettingsNotifier.modelPreferenceKey) ??
           defaults.model,
@@ -603,13 +605,11 @@ class SubtitlePolishService {
     Duration receiveTimeout = const Duration(seconds: 60),
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    final config = _readConfig(prefs);
+    final apiKey = (await LLMSettingsNotifier.loadApiKey(prefs)).trim();
+    final config = _readConfig(prefs, apiKey);
     if (!config.hasApiKey) {
       throw StateError('请先在设置 → LLM 设置中配置 API Key');
     }
-    final apiKey = prefs
-        .getString(LLMSettingsNotifier.apiKeyPreferenceKey)!
-        .trim();
     return (prompt, text) async {
       final response = await LLMTranslator.postWithThinkingFallback(
         dio: _dio,

@@ -12,10 +12,12 @@ class LocalAsrService {
 
   static final LocalAsrService instance = LocalAsrService._();
 
-  static const MethodChannel _methodChannel =
-      MethodChannel('com.kikonext.app/local_asr');
-  static const EventChannel _eventChannel =
-      EventChannel('com.kikonext.app/local_asr_events');
+  static const MethodChannel _methodChannel = MethodChannel(
+    'com.kikonext.app/local_asr',
+  );
+  static const EventChannel _eventChannel = EventChannel(
+    'com.kikonext.app/local_asr_events',
+  );
 
   Stream<Map<Object?, Object?>>? _rawEventStream;
 
@@ -35,8 +37,9 @@ class LocalAsrService {
   Future<LocalAsrRuntimeInfo> getRuntimeInfo() async {
     if (!isSupported) return LocalAsrRuntimeInfo.unsupported();
     try {
-      final result =
-          await _methodChannel.invokeMapMethod<Object?, Object?>('getRuntimeInfo');
+      final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+        'getRuntimeInfo',
+      );
       if (result == null) return LocalAsrRuntimeInfo.unsupported();
       return LocalAsrRuntimeInfo.fromMap(result);
     } on MissingPluginException {
@@ -46,8 +49,9 @@ class LocalAsrService {
 
   Future<LocalAsrModelStatus> getModelStatus() async {
     if (!isSupported) return LocalAsrModelStatus.empty();
-    final result =
-        await _methodChannel.invokeMapMethod<Object?, Object?>('getModelStatus');
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'getModelStatus',
+    );
     return result == null
         ? LocalAsrModelStatus.empty()
         : LocalAsrModelStatus.fromMap(result);
@@ -57,13 +61,11 @@ class LocalAsrService {
     String? mirrorMode,
     String? customBaseUrl,
   }) async {
-    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
-      'startModelDownload',
-      {
-        if (mirrorMode != null) 'mirrorMode': mirrorMode,
-        if (customBaseUrl != null) 'customBaseUrl': customBaseUrl,
-      },
-    );
+    final result = await _methodChannel
+        .invokeMapMethod<Object?, Object?>('startModelDownload', {
+          if (mirrorMode != null) 'mirrorMode': mirrorMode,
+          if (customBaseUrl != null) 'customBaseUrl': customBaseUrl,
+        });
     return result == null
         ? LocalAsrModelStatus.empty()
         : LocalAsrModelStatus.fromMap(result);
@@ -86,8 +88,9 @@ class LocalAsrService {
   }
 
   Future<LocalAsrModelStatus> deleteModel() async {
-    final result =
-        await _methodChannel.invokeMapMethod<Object?, Object?>('deleteModel');
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'deleteModel',
+    );
     return result == null
         ? LocalAsrModelStatus.empty()
         : LocalAsrModelStatus.fromMap(result);
@@ -164,8 +167,9 @@ class LocalAsrService {
   }
 
   Future<LocalAsrSelfTestResult> runHardwareSelfTest() async {
-    final result = await _methodChannel
-        .invokeMapMethod<Object?, Object?>('runHardwareSelfTest');
+    final result = await _methodChannel.invokeMapMethod<Object?, Object?>(
+      'runHardwareSelfTest',
+    );
     if (result == null) {
       return const LocalAsrSelfTestResult(
         ok: false,
@@ -190,10 +194,12 @@ class LocalAsrService {
     required String outputDir,
     required String outputBaseName,
     String? outputBaseNameOverride,
+    int? previewMs,
   }) async {
     final result = await _methodChannel
         .invokeMapMethod<Object?, Object?>('enqueueTranscription', {
           'jobId': jobId,
+          if (previewMs != null) 'previewMs': previewMs,
           'workId': workId,
           'trackId': trackId,
           'trackTitle': trackTitle,
@@ -211,28 +217,30 @@ class LocalAsrService {
 
   Future<bool> pauseJob(String jobId) async {
     if (!isSupported) return false;
-    return (await _methodChannel.invokeMethod<bool>(
-          'pauseJob',
-          {'jobId': jobId},
-        )) ??
+    return (await _methodChannel.invokeMethod<bool>('pauseJob', {
+          'jobId': jobId,
+        })) ??
         false;
   }
 
   Future<bool> resumeJob(String jobId) async {
     if (!isSupported) return false;
-    return (await _methodChannel.invokeMethod<bool>(
-          'resumeJob',
-          {'jobId': jobId},
-        )) ??
+    return (await _methodChannel.invokeMethod<bool>('resumeJob', {
+          'jobId': jobId,
+        })) ??
         false;
+  }
+
+  Future<void> endPreview(String jobId) async {
+    if (!isSupported) return;
+    await _methodChannel.invokeMethod<bool>('endPreview', {'jobId': jobId});
   }
 
   Future<bool> cancelJob(String jobId) async {
     if (!isSupported) return false;
-    return (await _methodChannel.invokeMethod<bool>(
-          'cancelJob',
-          {'jobId': jobId},
-        )) ??
+    return (await _methodChannel.invokeMethod<bool>('cancelJob', {
+          'jobId': jobId,
+        })) ??
         false;
   }
 
@@ -257,8 +265,9 @@ class LocalAsrService {
 
   Future<List<LocalAsrJob>> clearFinishedJobs() async {
     if (!isSupported) return const [];
-    final raw =
-        await _methodChannel.invokeListMethod<Object?>('clearFinishedJobs');
+    final raw = await _methodChannel.invokeListMethod<Object?>(
+      'clearFinishedJobs',
+    );
     if (raw == null) return const [];
     return raw
         .whereType<Map<Object?, Object?>>()
@@ -273,10 +282,9 @@ class LocalAsrService {
 
   Future<List<LocalAsrLogEntry>> getLogs({int limit = 200}) async {
     if (!isSupported) return const [];
-    final raw = await _methodChannel.invokeListMethod<Object?>(
-      'getLogs',
-      {'limit': limit},
-    );
+    final raw = await _methodChannel.invokeListMethod<Object?>('getLogs', {
+      'limit': limit,
+    });
     if (raw == null) return const [];
     return raw
         .whereType<Map<Object?, Object?>>()
@@ -290,11 +298,9 @@ class LocalAsrService {
   }
 
   static Future<({String outputDir, String outputBaseName})>
-      resolveSubtitleOutputTarget({
-    int? workId,
-    required String trackTitle,
-  }) async {
-    final libraryDir = await SubtitleLibraryService.getSubtitleLibraryDirectory();
+  resolveSubtitleOutputTarget({int? workId, required String trackTitle}) async {
+    final libraryDir =
+        await SubtitleLibraryService.getSubtitleLibraryDirectory();
     final targetDir = workId != null
         ? Directory(
             p.join(

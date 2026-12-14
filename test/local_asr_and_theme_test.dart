@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kikoeru_flutter/l10n/app_localizations.dart';
+import 'package:kikoeru_flutter/src/models/audio_track.dart';
 import 'package:kikoeru_flutter/src/models/local_asr_models.dart';
 import 'package:kikoeru_flutter/src/providers/auth_provider.dart';
 import 'package:kikoeru_flutter/src/providers/local_asr_provider.dart';
 import 'package:kikoeru_flutter/src/providers/theme_provider.dart';
 import 'package:kikoeru_flutter/src/screens/local_asr_screen.dart';
+import 'package:kikoeru_flutter/src/screens/first_run_screen.dart';
+import 'package:kikoeru_flutter/src/widgets/player/live_setup_sheet.dart';
 import 'package:kikoeru_flutter/src/screens/works_screen.dart';
 import 'package:kikoeru_flutter/src/services/kikoeru_api_service.dart'
     hide kikoeruApiServiceProvider;
@@ -29,6 +32,34 @@ class _FakeApiService extends KikoeruApiService {
       'works': const <dynamic>[],
       'pagination': {'totalCount': 0, 'currentPage': 1, 'pageSize': pageSize},
     };
+  }
+}
+
+class _LoadedEngine extends LocalAsrNotifier {
+  _LoadedEngine(super.ref) {
+    state = state.copyWith(
+      runtimeInfo: LocalAsrRuntimeInfo.fromMap({
+        'flavor': 'snapdragon',
+        'modelLoaded': true,
+        'supported': true,
+        'vadModelReady': true,
+        'supportedBackends': ['auto', 'HTP0', 'CPU'],
+        'htpProbeMessage': '长诊断信息' * 160,
+      }),
+      modelStatus: LocalAsrModelStatus.fromMap({
+        'installed': true,
+        'format': 'gguf',
+        'models': [
+          for (final i in [0, 1, 2, 3, 4])
+            {
+              'id': 'model$i',
+              'displayName': 'Transcribe 2 Nano 测试模型 $i',
+              'installed': i == 0,
+              'builtin': true,
+            },
+        ],
+      }),
+    );
   }
 }
 
@@ -76,8 +107,7 @@ void main() {
   });
 
   group('LocalAsrModels & helpers', () {
-    test('parses runtimeInfo, modelStatus, settings, job, and logs cleanly',
-        () {
+    test('parses runtimeInfo, modelStatus, settings, job, and logs cleanly', () {
       final runtime = LocalAsrRuntimeInfo.fromMap({
         'flavor': 'snapdragon',
         'cpuOnly': false,
@@ -186,7 +216,10 @@ void main() {
         LocalAsrService.sanitizeOutputBaseName('01.弱点克服:游戏?.wav'),
         '01.弱点克服_游戏_',
       );
-      expect(LocalAsrService.sanitizeOutputBaseName('   '), 'kikonext_subtitle');
+      expect(
+        LocalAsrService.sanitizeOutputBaseName('   '),
+        'kikonext_subtitle',
+      );
     });
 
     test('LocalAsrState activeJob and jobForTrack behave predictably', () {
@@ -231,24 +264,185 @@ void main() {
           downloadProgress: 0,
           downloadedBytes: 0,
           totalBytes: 0,
-          mainFile:
-              LocalAsrFileInfo(name: 'a', size: 1, sha256: 's', installed: false),
-          mmprojFile:
-              LocalAsrFileInfo(name: 'b', size: 1, sha256: 's', installed: false),
+          mainFile: LocalAsrFileInfo(
+            name: 'a',
+            size: 1,
+            sha256: 's',
+            installed: false,
+          ),
+          mmprojFile: LocalAsrFileInfo(
+            name: 'b',
+            size: 1,
+            sha256: 's',
+            installed: false,
+          ),
           mirrorMode: 'huggingface',
         ),
         settings: LocalAsrSettings(),
         jobs: [doneJob, active],
       );
       expect(state.activeJob?.jobId, 'j2');
-      expect(state.jobForTrack('t1')?.stage, 'completed');
-      expect(state.jobForTrack('missing'), isNull);
+      const track = AudioTrack(id: 't1', title: 'a.wav', url: 'file:///a.wav');
+      expect(state.jobForTrack(track)?.stage, 'completed');
+      expect(state.jobForTrack(track.copyWith(id: 'missing')), isNull);
+      expect(state.jobForTrack(track.copyWith(workId: 1)), isNull);
     });
   });
 
+  testWidgets('guide can proceed without a model or account', (tester) async {
+    bool done = false;
+    await tester.pumpWidget(
+      _wrapWithApp(FirstRunScreen(onDone: () => done = true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始连接'));
+    expect(done, isTrue);
+  });
+
+  testWidgets('no credentials defaults to local only, reference is opt-in', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _wrapWithApp(
+        const Scaffold(body: LiveSetupSheet(savedKey: null, model: 'Nano')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('开始听写'), findsOneWidget);
+    expect(find.text('参考台本'), findsNothing);
+    await tester.tap(find.text('日中双语'));
+    await tester.pumpAndSettle();
+    expect(find.text('参考台本'), findsOneWidget);
+    expect(find.text('每批最多句数'), findsNothing);
+  });
+
   group('KikoNext screens smoke tests', () {
-    testWidgets('LocalAsrScreen renders studio header and three tabs cleanly',
-        (tester) async {
+    testWidgets('engine settings expand and scroll on narrow screens', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        _wrapWithApp(
+          const LocalAsrScreen(
+            key: PageStorageKey('local_asr_screen'),
+            showBackButton: false,
+            initialTab: 1,
+          ),
+          overrides: [localAsrProvider.overrideWith(_LoadedEngine.new)],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final list = find.byKey(const PageStorageKey('engine-scroll'));
+      for (final label in ['更多模型与自定义导入', '高级设置']) {
+        await tester.scrollUntilVisible(
+          find.text(label),
+          200,
+          scrollable: find
+              .descendant(of: list, matching: find.byType(Scrollable))
+              .first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('查看详情'), findsWidgets);
+      await tester.ensureVisible(find.text('查看详情').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看详情').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectableText), findsOneWidget);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      for (final dy in [-350.0, -350.0, -350.0, -350.0, -350.0, 350.0, 350.0]) {
+        await tester.drag(list, Offset(0, dy));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(ErrorWidget), findsNothing);
+      }
+    });
+
+    testWidgets(
+      'open only advanced settings, scroll to bottom and back twice',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          _wrapWithApp(
+            const LocalAsrScreen(
+              key: PageStorageKey('local_asr_screen'),
+              showBackButton: false,
+            ),
+            overrides: [localAsrProvider.overrideWith(_LoadedEngine.new)],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('模型与引擎'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('高级设置'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('高级设置'));
+        await tester.pumpAndSettle();
+        final list = find.byKey(const PageStorageKey('engine-scroll'));
+        final position = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: list, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position;
+        expect(position.maxScrollExtent, greaterThan(500));
+        for (final direction in [-1, 1, -1, 1]) {
+          for (var i = 0; i < 12; i++) {
+            await tester.drag(list, Offset(0, direction * 430.0));
+            await tester.pumpAndSettle();
+            expect(tester.takeException(), isNull);
+            expect(find.byType(ErrorWidget), findsNothing);
+            if (position.atEdge) break;
+          }
+          expect(
+            position.pixels,
+            closeTo(direction < 0 ? position.maxScrollExtent : 0, 1),
+          );
+          expect(find.text('推理性能预设'), findsOneWidget);
+        }
+      },
+    );
+
+    testWidgets('engine scroll offset must not be read as expansion state', (
+      tester,
+    ) async {
+      final bucket = PageStorageBucket();
+      const key = PageStorageKey('local_asr_screen');
+      await tester.pumpWidget(
+        PageStorage(
+          bucket: bucket,
+          child: const SizedBox(key: key),
+        ),
+      );
+      bucket.writeState(tester.element(find.byKey(key)), 340.0);
+      await tester.pumpWidget(
+        _wrapWithApp(
+          PageStorage(
+            bucket: bucket,
+            child: const LocalAsrScreen(
+              key: key,
+              showBackButton: false,
+              initialTab: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ErrorWidget), findsNothing);
+    });
+
+    testWidgets('LocalAsrScreen keeps logs under more options', (tester) async {
       await tester.pumpWidget(
         _wrapWithApp(const LocalAsrScreen(showBackButton: false)),
       );
@@ -258,27 +452,34 @@ void main() {
       expect(find.text('本地听写'), findsOneWidget);
       expect(find.text('转写队列'), findsOneWidget);
       expect(find.text('模型与引擎'), findsOneWidget);
+      expect(find.text('运行日志'), findsNothing);
+      await tester.tap(find.byTooltip('更多选项'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('运行日志'));
+      await tester.pumpAndSettle();
       expect(find.text('运行日志'), findsOneWidget);
     });
 
-    testWidgets('WorksScreen renders original KikoNext header and underlined tabs',
-        (tester) async {
-      await tester.pumpWidget(
-        _wrapWithApp(
-          const WorksScreen(),
-          overrides: [
-            kikoeruApiServiceProvider.overrideWithValue(_FakeApiService()),
-          ],
-        ),
-      );
-      await tester.pumpAndSettle();
+    testWidgets(
+      'WorksScreen renders original KikoNext header and underlined tabs',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapWithApp(
+            const WorksScreen(),
+            overrides: [
+              kikoeruApiServiceProvider.overrideWithValue(_FakeApiService()),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(KikoNextLogoMark), findsOneWidget);
-      expect(find.text('KikoNext'), findsOneWidget);
-      expect(find.byTooltip('随心听'), findsOneWidget);
-      expect(find.text('全部'), findsOneWidget);
-      expect(find.text('热门'), findsOneWidget);
-      expect(find.text('推荐'), findsOneWidget);
-    });
+        expect(find.byType(KikoNextLogoMark), findsOneWidget);
+        expect(find.text('KikoNext'), findsOneWidget);
+        expect(find.byTooltip('随心听'), findsOneWidget);
+        expect(find.text('全部'), findsOneWidget);
+        expect(find.text('热门'), findsOneWidget);
+        expect(find.text('推荐'), findsOneWidget);
+      },
+    );
   });
 }

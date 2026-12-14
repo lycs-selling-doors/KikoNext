@@ -220,8 +220,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 0,
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: p.border, width: 1),
+        borderRadius: BorderRadius.circular(15),
       ),
       child: InkWell(
         onTap: cardOnTap,
@@ -367,8 +366,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
       elevation: 0,
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: p.border, width: 1),
+        borderRadius: BorderRadius.circular(15),
       ),
       child: InkWell(
         onTap: cardOnTap,
@@ -569,8 +567,7 @@ class _EnhancedWorkCardState extends ConsumerState<EnhancedWorkCard> {
           elevation: 0,
           color: p.surface,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: BorderSide(color: p.border, width: 1),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: InkWell(
             onTap: cardOnTap,

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.security.MessageDigest;
@@ -79,12 +80,16 @@ final class AsrModelManager {
         }
     }
 
+    static final String NANO_ID = "transcribe2-nano-galgame";
     static List<ModelEntry> builtinModels() {
         return List.of(new ModelEntry(MODEL_ID, DISPLAY_NAME, "gguf", true, MAIN.name(), MAIN.size(), MAIN.sha256(),
                         MMPROJ.name(), MMPROJ.size(), MMPROJ.sha256(), null, null, null, null, REPO_PATH, Map.of()),
                 new ModelEntry(QWEN_17B_ID, "Qwen3-ASR-1.7B (Q4_K_M / 自定义导入)", "gguf", true,
                         "Qwen3-ASR-1.7B-Q4_K_M.gguf", -1, null, "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", -1, null,
-                        null, null, null, null, "/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/", Map.of()));
+                        null, null, null, null, "/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/", Map.of()),
+                new ModelEntry(NANO_ID, "Transcribe 2 Nano · Galgame", "onnx", true,
+                        "encoder.onnx", -1, null, "decoder.onnx", -1, null, "tokens.txt", "nemo128.onnx",
+                        null, null, null, Map.of()));
     }
 
     record ModelFiles(ModelEntry entry, File main, File mmproj, File tokens, File cmvn, long revision) {}
@@ -105,6 +110,7 @@ final class AsrModelManager {
     private long currentTotal;
     private final OkHttpClient http;
     private final AsrSettingsStore settings;
+    private final AsrRuntimeLog log;
     private final Consumer<Map<String, Object>> emit;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicReference<Call> active = new AtomicReference<>();
@@ -113,13 +119,15 @@ final class AsrModelManager {
     private String currentFile, error, errorModelId;
     private long lastUpdate;
 
-    AsrModelManager(Context context, OkHttpClient http, AsrSettingsStore settings, Consumer<Map<String, Object>> emit) {
+    AsrModelManager(Context context, OkHttpClient http, AsrSettingsStore settings,
+                    AsrRuntimeLog log, Consumer<Map<String, Object>> emit) {
         this.context = context;
         directory = new File(context.getFilesDir(), "asr-models");
         registryFile = new File(directory, "asr_models_registry.json");
         customVad = new File(directory, "custom_vad.onnx");
         this.http = http;
         this.settings = settings;
+        this.log = log;
         this.emit = emit;
         builtinModels().forEach(entry -> entries.put(entry.id(), entry));
         restoreRegistry();
@@ -198,6 +206,8 @@ final class AsrModelManager {
     private boolean installed(ModelEntry model) {
         if (!installed(model, model.main())) return false;
         if ("gguf".equals(model.format())) return installed(model, model.mmproj());
+        if (NANO_ID.equals(model.id()) && (!installed(model, model.mmproj())
+                || !installed(model, new ModelFile(model.cmvnFileName(), -1, null)))) return false;
         return installed(model, new ModelFile(model.tokensFileName(), -1, null));
     }
 
@@ -305,6 +315,9 @@ final class AsrModelManager {
         downloading = true;
         downloadingModelId = model.id();
         publish();
+        if (!mainUrl.startsWith("https://") || !projectorUrl.startsWith("https://")) {
+            log.add("WARN", "Model download", "Model mirror uses insecure HTTP. Prefer HTTPS for model downloads.");
+        }
         worker.execute(() -> download(model, mainUrl, projectorUrl, upstreamQ4));
         return status();
     }
@@ -429,6 +442,10 @@ final class AsrModelManager {
     }
 
     private static ModelFile importSpec(ModelEntry model, String kind) {
+        if (NANO_ID.equals(model.id())) {
+            if ("nano".equals(kind)) return model.main();
+            throw new IllegalArgumentException("Import a Nano bundle");
+        }
         if (kind == null) throw new IllegalArgumentException("Missing model file kind");
         if ("gguf".equals(model.format())) {
             if ("main".equals(kind)) return model.main();
@@ -441,7 +458,81 @@ final class AsrModelManager {
         throw new IllegalArgumentException("Unsupported file kind for " + model.format());
     }
 
-    Map<String, Object> importModelFile(String modelId, String kind, Uri uri) throws IOException {
+    // Only fixed file names ever reach the filesystem. Validate before publishing.
+    static void extractNano(InputStream stream, java.nio.file.Path target) throws IOException {
+        var limits = new java.util.HashMap<>(Map.of("encoder.onnx", 1800L << 20,
+                "decoder.onnx", 900L << 20, "tokens.txt", 4L << 20, "nemo128.onnx", 32L << 20));
+        try (var zip = new java.util.zip.ZipInputStream(stream)) {
+            byte[] block = new byte[65536];
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                Long limit = limits.remove(entry.getName());
+                if (limit == null || entry.isDirectory()) throw new IOException("Invalid Nano bundle entry");
+                long size = 0;
+                try (var out = Files.newOutputStream(target.resolve(entry.getName()))) {
+                    for (int n; (n = zip.read(block)) != -1;) {
+                        if ((size += n) > limit) throw new IOException("Nano file exceeds size limit");
+                        out.write(block, 0, n);
+                    }
+                }
+                if (size == 0) throw new IOException("Empty Nano file");
+            }
+        }
+        if (!limits.isEmpty()) throw new IOException("Incomplete Nano bundle");
+    }
+
+    interface NanoValidator {
+        void validate(ModelFiles files) throws IOException;
+    }
+
+    static void replaceNanoDirectory(Path stage, Path dest) throws IOException {
+        if (!Files.exists(dest)) {
+            Files.move(stage, dest);
+            return;
+        }
+        Path backup = dest.resolveSibling("nano-old-" + java.util.UUID.randomUUID());
+        Files.move(dest, backup);
+        try {
+            Files.move(stage, dest);
+        } catch (IOException failure) {
+            Files.move(backup, dest);
+            throw failure;
+        }
+        try (var paths = Files.walk(backup)) {
+            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).collect(Collectors.toList())) {
+                Files.delete(path);
+            }
+        }
+    }
+
+    private Map<String, Object> importNano(ModelEntry model, Uri uri, NanoValidator validator) throws IOException {
+        Files.createDirectories(directory.toPath());
+        var stage = createNanoStage();
+        try {
+            try (var input = context.getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new IOException("Cannot open Nano bundle");
+                extractNano(input, stage);
+            }
+            var files = new ModelFiles(model, stage.resolve(model.mainFileName()).toFile(),
+                    stage.resolve(model.mmprojFileName()).toFile(), stage.resolve(model.tokensFileName()).toFile(),
+                    stage.resolve(model.cmvnFileName()).toFile(), 0);
+            validator.validate(files);
+            synchronized (this) {
+                var dest = folder(model).toPath();
+                replaceNanoDirectory(stage, dest);
+                revisions.put(model.id(), ++revision);
+                error = null;
+                publish();
+                return status();
+            }
+        } finally {
+            synchronized (this) { activeNanoStage = null; }
+            for (var name : List.of("encoder.onnx","decoder.onnx","tokens.txt","nemo128.onnx"))
+                Files.deleteIfExists(stage.resolve(name));
+            Files.deleteIfExists(stage);
+        }
+    }
+
+    Map<String, Object> importModelFile(String modelId, String kind, Uri uri, NanoValidator validator) throws IOException {
         ModelEntry model;
         ModelFile file;
         synchronized (this) {
@@ -449,9 +540,13 @@ final class AsrModelManager {
             file = importSpec(model, kind);
             beginImport();
         }
+        if (NANO_ID.equals(model.id())) {
+            try { return importNano(model, uri, validator); }
+            finally { synchronized (this) { importing = false; } }
+        }
         File stage = path(model, file.name() + ".import.part");
         try {
-            copyImport(uri, stage, file);
+            copyImport(uri, stage, file, file.size());
             Map<String, Object> metadata = null;
             try {
                 switch (kind) {
@@ -487,11 +582,13 @@ final class AsrModelManager {
         }
     }
 
+    static final long MAX_VAD_BYTES = 32L << 20;
+
     Map<String, Object> importCustomVadModel(Uri uri) throws IOException {
         synchronized (this) { beginImport(); }
         File stage = new File(directory, "custom_vad.onnx.import.part");
         try {
-            copyImport(uri, stage, null);
+            copyImport(uri, stage, null, MAX_VAD_BYTES);
             try { V3CrnnVad.validateModelBytes(Files.readAllBytes(stage.toPath())); }
             catch (ai.onnxruntime.OrtException | IllegalArgumentException invalid) {
                 throw new ImportError("INVALID_FILE", "The selected ONNX model does not match the V3 CRNN VAD");
@@ -525,19 +622,26 @@ final class AsrModelManager {
         finally { synchronized (this) { importing = false; } }
     }
 
-    private void copyImport(Uri uri, File stage, ModelFile file) throws IOException {
+    private void copyImport(Uri uri, File stage, ModelFile file, long maxBytes) throws IOException {
         Files.createDirectories(stage.toPath().getParent());
-        long bytes = 0;
         try (InputStream in = context.getContentResolver().openInputStream(uri)) {
             if (in == null) throw new ImportError("INVALID_FILE", "The document cannot be opened");
             try (var out = Files.newOutputStream(stage.toPath())) {
-                byte[] buffer = new byte[64 * 1024];
-                for (int n; (n = in.read(buffer)) != -1;) {
-                    bytes += n;
-                    if (file != null && file.size() >= 0 && bytes > file.size()) throw mismatch(file);
-                    out.write(buffer, 0, n);
-                }
+                copyImport(in, out, file, maxBytes);
             }
+        }
+    }
+
+    static void copyImport(InputStream in, java.io.OutputStream out, ModelFile file, long maxBytes) throws IOException {
+        byte[] buffer = new byte[64 * 1024];
+        long bytes = 0;
+        for (int n; (n = in.read(buffer)) != -1;) {
+            bytes += n;
+            if (maxBytes >= 0 && bytes > maxBytes) {
+                if (file != null) throw mismatch(file);
+                throw new ImportError("INVALID_FILE", "Custom VAD model exceeds the 32 MiB limit");
+            }
+            out.write(buffer, 0, n);
         }
     }
 
@@ -596,7 +700,30 @@ final class AsrModelManager {
         }
     }
 
+    private Path activeNanoStage;
+
+    private synchronized Path createNanoStage() throws IOException {
+        return activeNanoStage = Files.createTempDirectory(directory.toPath(), "nano-");
+    }
+
+    static void sweepNanoStages(Path root, Path active) {
+        File[] stages = root.toFile().listFiles((dir, name) -> name.startsWith("nano-"));
+        if (stages == null) return;
+        for (File stage : stages) {
+            Path path = stage.toPath();
+            if (path.equals(active) || !Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+            try (var paths = Files.walk(path)) {
+                for (Path item : paths.sorted(java.util.Comparator.reverseOrder()).collect(Collectors.toList())) {
+                    Files.deleteIfExists(item);
+                }
+            } catch (IOException | java.io.UncheckedIOException ignored) {
+                // Retry abandoned files on next initialization.
+            }
+        }
+    }
+
     synchronized void initializeRegistry() {
+        sweepNanoStages(directory.toPath(), activeNanoStage);
         if (registryFile.isFile()) return;
         try { persistRegistry(entries); }
         catch (IOException failure) { error = "The ASR model registry could not be created"; }

@@ -5,7 +5,6 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 
-import java.io.BufferedOutputStream;
 import java.io.EOFException;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,23 +21,27 @@ final class StereoAudioDecoder {
     private static final int FRAME_BYTES = 4;
     private static final int BUFFER_BYTES = 64 * 1024;
 
-    record Decoded(File pcmFile, long totalSamples, boolean isMono) {}
+    private static final long PREVIEW_SAMPLES = 38L * RATE;
+
+    record Decoded(File pcmFile, long totalSamples, boolean isMono, boolean decoderEos) {
+        boolean previewEof() { return decoderEos || totalSamples < PREVIEW_SAMPLES; }
+    }
     record Window(float[] left, float[] right) {}
 
     static Decoded decode(File input, File output, Runnable checkpoint, DoubleConsumer progress) throws IOException {
-        try (var sink = new BufferedOutputStream(new FileOutputStream(output), BUFFER_BYTES)) {
+        try (var sink = new FileOutputStream(output)) {
             var resampler = new Resampler(sink);
             if (!decodeWave(input, resampler, checkpoint, progress)) {
-                decodeMedia(input, resampler, checkpoint, progress);
+                decodeMedia(input.getAbsolutePath(), null, -1, resampler, checkpoint, progress);
             }
             resampler.finish();
             if (resampler.written == 0) throw new IOException("Audio contains no samples");
             progress.accept(1);
-            return new Decoded(output, resampler.written, resampler.mono);
+            return new Decoded(output, resampler.written, resampler.mono, true);
         }
     }
 
-    private static boolean decodeWave(File file, Resampler output, Runnable checkpoint, DoubleConsumer progress)
+    static boolean decodeWave(File file, Resampler output, Runnable checkpoint, DoubleConsumer progress)
             throws IOException {
         try (var input = new RandomAccessFile(file, "r")) {
             if (input.length() < 12 || input.readInt() != 0x52494646) return false; // RIFF
@@ -78,9 +81,9 @@ final class StereoAudioDecoder {
                 input.seek(start + size + (size & 1));
             }
             if (rate <= 0 || dataStart == 0) return false;
-            output.configure(rate, channels);
             int stride = channels * sampleBytes;
-            if (dataSize % stride != 0) throw new IOException("Incomplete WAV sample frame");
+            if (dataSize % stride != 0) return false;
+            output.configure(rate, channels);
             byte[] buffer = new byte[Math.max(1, BUFFER_BYTES / stride) * stride];
             input.seek(dataStart);
             for (long left = dataSize; left > 0;) {
@@ -103,12 +106,26 @@ final class StereoAudioDecoder {
         return Integer.toUnsignedLong(Integer.reverseBytes(input.readInt()));
     }
 
-    private static void decodeMedia(File file, Resampler output, Runnable checkpoint, DoubleConsumer progress)
+    // Decode 30 s plus enough lookahead to finish the last VAD clip (max 8 s).
+    static Decoded preview(String source, java.util.Map<String,String> headers, long startMs,
+                           File file, Runnable checkpoint) throws IOException {
+        try (var sink = new FileOutputStream(file)) {
+            var output = new Resampler(sink);
+            boolean eos = decodeMedia(source, headers, startMs, output, checkpoint, ignored -> {});
+            output.finish();
+            if (output.written == 0) throw new IOException("No audio in preview window");
+            return new Decoded(file, output.written, output.mono, eos);
+        }
+    }
+
+    private static boolean decodeMedia(String source, java.util.Map<String,String> headers, long startMs,
+                                    Resampler output, Runnable checkpoint, DoubleConsumer progress)
             throws IOException {
         var extractor = new MediaExtractor();
         MediaCodec codec = null;
         try {
-            extractor.setDataSource(file.getAbsolutePath());
+            if (headers == null) extractor.setDataSource(source);
+            else extractor.setDataSource(source, headers);
             MediaFormat format = null;
             String mime = null;
             for (int i = 0; i < extractor.getTrackCount(); i++) {
@@ -123,6 +140,13 @@ final class StereoAudioDecoder {
             }
             if (format == null) throw new IOException("No audio track found");
             long durationUs = format.getLong(MediaFormat.KEY_DURATION, 0);
+            if (startMs > 0) {
+                extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                long actual = extractor.getSampleTime();
+                if (actual < 0 || actual > startMs * 1000 + 100_000 || startMs * 1000 - actual > 10_000_000)
+                    throw new IOException("Source cannot seek to preview window");
+                output.skip = Math.max(0, (startMs * 1000 - actual) * RATE / 1_000_000);
+            }
             if ("audio/raw".equals(mime)) {
                 int channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
                 int encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
@@ -142,10 +166,11 @@ final class StereoAudioDecoder {
                     if (count < 0) break;
                     raw.position(0).limit(count);
                     output.accept(raw, channels, bytes, encoding == AudioFormat.ENCODING_PCM_FLOAT);
+                    if (startMs >= 0 && output.written >= PREVIEW_SAMPLES) return !extractor.advance();
                     if (durationUs > 0) progress.accept((double) extractor.getSampleTime() / durationUs);
                     extractor.advance();
                 }
-                return;
+                return true;
             }
             codec = MediaCodec.createDecoderByType(Objects.requireNonNull(mime));
             codec.configure(format, null, null, 0);
@@ -184,6 +209,11 @@ final class StereoAudioDecoder {
                 } else if (index >= 0) {
                     try {
                         if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            if (channels <= 0) {
+                                channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT, 0);
+                                encoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+                                output.configure(format.getInteger(MediaFormat.KEY_SAMPLE_RATE, 0), channels);
+                            }
                             var buffer = Objects.requireNonNull(codec.getOutputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN);
                             buffer.position(info.offset).limit(info.offset + info.size);
                             output.accept(buffer, channels, sampleBytes(encoding), encoding == AudioFormat.ENCODING_PCM_FLOAT);
@@ -193,11 +223,13 @@ final class StereoAudioDecoder {
                     } finally {
                         codec.releaseOutputBuffer(index, false);
                     }
+                    if (startMs >= 0 && output.written >= PREVIEW_SAMPLES) return outputDone;
                     lastActivity = System.nanoTime();
                 } else if (System.nanoTime() - lastActivity > 30_000_000_000L) {
                     throw new IOException("Audio decoder stalled");
                 }
             }
+            return true;
         } finally {
             try {
                 if (codec != null) codec.release();
@@ -231,13 +263,39 @@ final class StereoAudioDecoder {
         };
     }
 
-    private static final class Resampler {
+    // Fourth-order Butterworth low-pass as two biquads. Keep state across codec buffers.
+    private static final class LowPass {
+        private final double b, a1, a2;
+        private double z1, z2;
+
+        LowPass(int rate, double q) {
+            double k = Math.tan(Math.PI * 6800 / rate);
+            double norm = 1 / (1 + k / q + k * k);
+            b = k * k * norm;
+            a1 = 2 * (k * k - 1) * norm;
+            a2 = (1 - k / q + k * k) * norm;
+        }
+
+        double filter(double sample) {
+            double x = b * sample;
+            double y = x + z1;
+            z1 = 2 * x - a1 * y + z2;
+            z2 = x - a2 * y;
+            return y;
+        }
+    }
+
+    static final class Resampler {
+        private LowPass left1, left2, right1, right2;
+        private final byte[] buffer = new byte[BUFFER_BYTES];
+        private int buffered;
         private final OutputStream output;
         private int inputRate;
         private int inputChannels;
         private long inputFrames;
         private long nextTick;
         private long written;
+        private long skip;
         private double previousLeft, previousRight;
         private boolean mono = true;
 
@@ -247,6 +305,12 @@ final class StereoAudioDecoder {
             if (rate <= 0 || channels <= 0) throw new IOException("Invalid decoded PCM format");
             if (inputFrames > 0 && (rate != inputRate || channels != inputChannels)) {
                 throw new IOException("Audio changed sample rate or channel count during decoding");
+            }
+            if (rate != inputRate && rate > RATE) {
+                left1 = new LowPass(rate, 0.5411961);
+                left2 = new LowPass(rate, 1.306563);
+                right1 = new LowPass(rate, 0.5411961);
+                right2 = new LowPass(rate, 1.306563);
             }
             inputRate = rate;
             inputChannels = channels;
@@ -267,6 +331,10 @@ final class StereoAudioDecoder {
                     left = (left + shared) * gain;
                     right = (right + shared) * gain;
                 }
+                if (inputRate > RATE) {
+                    left = left2.filter(left1.filter(left));
+                    right = mono ? left : right2.filter(right1.filter(right));
+                }
                 long tick = inputFrames++ * RATE;
                 while (nextTick <= tick) {
                     double fraction = 1 - (tick - nextTick) / (double) RATE;
@@ -280,19 +348,31 @@ final class StereoAudioDecoder {
 
         void finish() throws IOException {
             while (nextTick < inputFrames * RATE) write(previousLeft, previousRight);
+            if (buffered > 0) flushBuffer();
+        }
+
+        private void flushBuffer() throws IOException {
+            output.write(buffer, 0, buffered);
+            buffered = 0;
         }
 
         private void write(double left, double right) throws IOException {
+            if (skip > 0) {
+                skip--;
+                nextTick += inputRate;
+                return;
+            }
             writeSample(left);
             writeSample(right);
+            if (buffered == buffer.length) flushBuffer();
             nextTick += inputRate;
             written++;
         }
 
-        private void writeSample(double value) throws IOException {
+        private void writeSample(double value) {
             int s = (int) Math.max(-32768, Math.min(32767, Math.round(value * 32768)));
-            output.write(s & 255);
-            output.write((s >>> 8) & 255);
+            buffer[buffered++] = (byte) s;
+            buffer[buffered++] = (byte) (s >>> 8);
         }
     }
 

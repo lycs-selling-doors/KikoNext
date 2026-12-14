@@ -17,6 +17,9 @@ class LLMSettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
+  bool _showKey = false;
+  bool get _validEndpoint =>
+      isAllowedLlmEndpoint(Uri.tryParse(_apiUrlController.text.trim()));
   late TextEditingController _apiUrlController;
   late TextEditingController _apiKeyController;
   late TextEditingController _modelController;
@@ -122,6 +125,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   void _handleTextChanged(String field) {
     if (_syncingSettings) return;
     _dirtyFields.add(field);
+    if (field != _promptField && mounted) setState(() {});
     _scheduleSave();
   }
 
@@ -152,6 +156,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
 
   void _queueSettingsForSave() {
     _saveTimer?.cancel();
+    if (!_validEndpoint) return;
     _pendingSettings = _buildSettings();
     _saveFuture ??= Future<void>.microtask(_drainSaveQueue);
   }
@@ -186,7 +191,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   }
 
   Future<void> _fetchModels() async {
-    if (_fetchingModels) return;
+    if (_fetchingModels || !_validEndpoint) return;
     setState(() => _fetchingModels = true);
     List<String> models;
     try {
@@ -278,62 +283,49 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TextFormField(
-                      controller: _apiUrlController,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      decoration: InputDecoration(
-                        labelText: S.of(context).apiBaseUrl,
-                        hintText: _apiProtocol == LLMApiProtocol.anthropic
-                            ? 'https://api.anthropic.com/v1'
-                            : 'https://api.openai.com/v1',
-                        helperText: S.of(context).openaiCompatibleEndpoint,
-                        border: const OutlineInputBorder(),
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return S.of(context).pleaseEnterApiUrl;
-                        }
-                        if (!value.startsWith('http')) {
-                          return S.of(context).pleaseEnterValidUrl;
-                        }
-                        return null;
-                      },
+                    Text(
+                      '翻译服务',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 16),
-                    DropdownButtonFormField<LLMApiProtocol>(
-                      key: ValueKey(_apiProtocol),
-                      initialValue: _apiProtocol,
-                      isExpanded: true,
-                      decoration: InputDecoration(
-                        labelText: S.of(context).apiProtocol,
-                        border: const OutlineInputBorder(),
-                      ),
-                      items: [
-                        for (final protocol in LLMApiProtocol.values)
-                          DropdownMenuItem(
-                            value: protocol,
-                            child: Text(_protocolLabel(context, protocol)),
-                          ),
-                      ],
-                      onChanged: (protocol) {
-                        if (protocol == null || protocol == _apiProtocol) {
-                          return;
-                        }
-                        setState(() => _apiProtocol = protocol);
-                        _dirtyFields.add(_protocolField);
-                        _scheduleSave();
-                      },
+                    const SizedBox(height: 8),
+                    Text(
+                      '${Uri.tryParse(_apiUrlController.text)?.host ?? ""}  ·  ${_modelController.text}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 16),
+                    if (_apiKeyController.text.isEmpty)
+                      TextButton.icon(
+                        icon: const Icon(Icons.bolt),
+                        label: const Text('使用 DeepSeek 快速配置'),
+                        onPressed: () {
+                          if (_apiKeyController.text.isNotEmpty) return;
+                          setState(() {
+                            _apiProtocol = LLMApiProtocol.chatCompletions;
+                            _dirtyFields.add(_protocolField);
+                            _apiUrlController.text = 'https://api.deepseek.com';
+                            _modelController.text = 'deepseek-flash';
+                          });
+                        },
+                      ),
+                    const SizedBox(height: 12),
                     TextFormField(
                       controller: _apiKeyController,
                       autovalidateMode: AutovalidateMode.onUserInteraction,
-                      decoration: const InputDecoration(
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      obscureText: !_showKey,
+                      decoration: InputDecoration(
                         labelText: 'API Key',
                         hintText: 'sk-...',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: _showKey ? '隐藏密钥' : '显示密钥',
+                          icon: Icon(
+                            _showKey ? Icons.visibility_off : Icons.visibility,
+                          ),
+                          onPressed: () => setState(() => _showKey = !_showKey),
+                        ),
                       ),
-                      obscureText: true,
                       validator: (value) {
                         if (value == null || value.isEmpty) {
                           return S.of(context).pleaseEnterApiKey;
@@ -342,102 +334,166 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 16),
-                    Row(
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('高级设置'),
+                      subtitle: const Text('服务地址、协议、模型与并发'),
                       children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: _modelController,
-                            autovalidateMode:
-                                AutovalidateMode.onUserInteraction,
-                            decoration: InputDecoration(
-                              labelText: S.of(context).modelName,
-                              hintText: 'gpt-3.5-turbo',
-                              border: const OutlineInputBorder(),
-                            ),
-                            validator: (value) {
-                              if (value == null || value.isEmpty) {
-                                return S.of(context).pleaseEnterModelName;
+                        TextFormField(
+                          controller: _apiUrlController,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          decoration: InputDecoration(
+                            labelText: S.of(context).apiBaseUrl,
+                            hintText: _apiProtocol == LLMApiProtocol.anthropic
+                                ? 'https://api.anthropic.com/v1'
+                                : 'https://api.openai.com/v1',
+                            helperText: Uri.tryParse(_apiUrlController.text.trim())?.scheme == 'http'
+                                ? 'HTTP 会明文传输密钥，仅限可信本机或内网。'
+                                : S.of(context).openaiCompatibleEndpoint,
+                            border: const OutlineInputBorder(),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return S.of(context).pleaseEnterApiUrl;
+                            }
+                            final uri = Uri.tryParse(value.trim());
+                            if (!isAllowedLlmEndpoint(uri)) {
+                              if (uri?.scheme == 'http') {
+                                return '公网地址请使用 HTTPS，当前设置未保存';
                               }
-                              return null;
-                            },
-                          ),
+                              return S.of(context).pleaseEnterValidUrl;
+                            }
+                            return null;
+                          },
                         ),
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: _fetchingModels ? null : _fetchModels,
-                          child: _fetchingModels
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Text('拉取模型'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    DropdownButtonFormField<LLMThinkingEffort>(
-                      key: ValueKey(_thinkingEffort),
-                      initialValue: _thinkingEffort,
-                      decoration: const InputDecoration(
-                        labelText: '思考强度',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: [
-                        for (final effort in LLMThinkingEffort.values)
-                          DropdownMenuItem(
-                            value: effort,
-                            child: Text(effort.label),
+                        const SizedBox(height: 16),
+                        DropdownButtonFormField<LLMApiProtocol>(
+                          key: ValueKey(_apiProtocol),
+                          initialValue: _apiProtocol,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: S.of(context).apiProtocol,
+                            border: const OutlineInputBorder(),
                           ),
-                      ],
-                      onChanged: (effort) {
-                        if (effort == null || effort == _thinkingEffort) return;
-                        setState(() => _thinkingEffort = effort);
-                        _dirtyFields.add(_thinkingEffortField);
-                        _scheduleSave();
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
+                          items: [
+                            for (final protocol in LLMApiProtocol.values)
+                              DropdownMenuItem(
+                                value: protocol,
+                                child: Text(_protocolLabel(context, protocol)),
+                              ),
+                          ],
+                          onChanged: (protocol) {
+                            if (protocol == null || protocol == _apiProtocol) {
+                              return;
+                            }
+                            setState(() => _apiProtocol = protocol);
+                            _dirtyFields.add(_protocolField);
+                            _scheduleSave();
+                          },
+                        ),
+                        const SizedBox(height: 16),
                         Row(
                           children: [
-                            Text(
-                              S.of(context).concurrencyCount,
-                              style: const TextStyle(fontSize: 16),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _modelController,
+                                autovalidateMode:
+                                    AutovalidateMode.onUserInteraction,
+                                decoration: InputDecoration(
+                                  labelText: S.of(context).modelName,
+                                  hintText: 'gpt-3.5-turbo',
+                                  border: const OutlineInputBorder(),
+                                ),
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return S.of(context).pleaseEnterModelName;
+                                  }
+                                  return null;
+                                },
+                              ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              '${_concurrency.toInt()}',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.primary,
-                                fontWeight: FontWeight.bold,
-                              ),
+                            OutlinedButton(
+                              onPressed: _fetchingModels ? null : _fetchModels,
+                              child: _fetchingModels
+                                  ? const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text('拉取模型'),
                             ),
                           ],
                         ),
-                        Text(
-                          S.of(context).concurrencyDescription,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
+                        const SizedBox(height: 16),
+                        DropdownButtonFormField<LLMThinkingEffort>(
+                          key: ValueKey(_thinkingEffort),
+                          initialValue: _thinkingEffort,
+                          decoration: const InputDecoration(
+                            labelText: '思考强度',
+                            border: OutlineInputBorder(),
                           ),
-                        ),
-                        Slider(
-                          value: _concurrency,
-                          min: 1,
-                          max: 10,
-                          divisions: 9,
-                          label: '${_concurrency.toInt()}',
-                          onChanged: (value) {
-                            setState(() {
-                              _concurrency = value;
-                            });
-                            _dirtyFields.add(_concurrencyField);
+                          items: [
+                            for (final effort in LLMThinkingEffort.values)
+                              DropdownMenuItem(
+                                value: effort,
+                                child: Text(effort.label),
+                              ),
+                          ],
+                          onChanged: (effort) {
+                            if (effort == null || effort == _thinkingEffort) {
+                              return;
+                            }
+                            setState(() => _thinkingEffort = effort);
+                            _dirtyFields.add(_thinkingEffortField);
                             _scheduleSave();
                           },
+                        ),
+                        const SizedBox(height: 16),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  S.of(context).concurrencyCount,
+                                  style: const TextStyle(fontSize: 16),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${_concurrency.toInt()}',
+                                  style: TextStyle(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Text(
+                              S.of(context).concurrencyDescription,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey,
+                              ),
+                            ),
+                            Slider(
+                              value: _concurrency,
+                              min: 1,
+                              max: 10,
+                              divisions: 9,
+                              label: '${_concurrency.toInt()}',
+                              onChanged: (value) {
+                                setState(() {
+                                  _concurrency = value;
+                                });
+                                _dirtyFields.add(_concurrencyField);
+                                _scheduleSave();
+                              },
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -446,49 +502,57 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            SettingsSectionCard(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      S.of(context).promptSection,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+            ExpansionTile(
+              title: const Text('自定义翻译提示词'),
+              children: [
+                SettingsSectionCard(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          S.of(context).promptSection,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          S.of(context).promptDescription,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _promptController,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          maxLines: 5,
+                          decoration: InputDecoration(
+                            border: const OutlineInputBorder(),
+                            hintText: S.of(context).enterSystemPrompt,
+                          ),
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return S.of(context).pleaseEnterPrompt;
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton.icon(
+                          onPressed: _restoreDefaultPrompt,
+                          icon: const Icon(Icons.restore),
+                          label: Text(S.of(context).restoreDefaultPrompt),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      S.of(context).promptDescription,
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _promptController,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      maxLines: 5,
-                      decoration: InputDecoration(
-                        border: const OutlineInputBorder(),
-                        hintText: S.of(context).enterSystemPrompt,
-                      ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return S.of(context).pleaseEnterPrompt;
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton.icon(
-                      onPressed: _restoreDefaultPrompt,
-                      icon: const Icon(Icons.restore),
-                      label: Text(S.of(context).restoreDefaultPrompt),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ],
         ),
