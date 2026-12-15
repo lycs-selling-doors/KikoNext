@@ -87,6 +87,7 @@ class _OfflineWorkDetailScreenState
           workId: work.id,
           workTitle: work.title,
           localDirectory: directory,
+          fileTree: widget.fileTree ?? work.children,
         );
         return;
       }
@@ -116,6 +117,8 @@ class _OfflineWorkDetailScreenState
         currentFolderPath: items.any((item) => item.folderPath == mainFolder)
             ? mainFolder ?? ''
             : '',
+        localDirectory: directory,
+        fileTree: tree,
       );
     } catch (_) {
       if (mounted) SnackBarUtil.showError(context, '无法读取作品文件。');

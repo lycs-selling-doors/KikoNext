@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/local_asr_provider.dart';
+import '../models/local_asr_models.dart';
 import '../utils/kiko_next_palette.dart';
 import '../widgets/kiko_next_brand.dart';
 import 'local_asr_screen.dart';
@@ -108,7 +109,7 @@ class FirstRunScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            '听写在手机上完成。随听随译可在播放器单独开启，需要 DeepSeek 密钥，会发送台词并按用量计费。',
+                            'Transcribe 2 Nano 日语 Galgame / ASMR 微调版在手机上听写，仅限非商用。随听随译可在播放器单独开启，需要 DeepSeek 密钥，会发送台词并按用量计费。',
                             style: TextStyle(color: p.muted, height: 1.5),
                           ),
                           const SizedBox(height: 12),
@@ -126,13 +127,32 @@ class FirstRunScreen extends ConsumerWidget {
                             children: [
                               if (!model.installed &&
                                   !model.downloading &&
-                                  model.modelId ==
-                                      'qwen3-asr-0.6b-ja-anime-galgame-q8_0')
+                                  (model.modelId ==
+                                          LocalAsrModelStatus.nanoW8 ||
+                                      model.modelId ==
+                                          'qwen3-asr-0.6b-ja-anime-galgame-q8_0'))
                                 OutlinedButton(
-                                  onPressed: () => ref
-                                      .read(localAsrProvider.notifier)
-                                      .startModelDownload(),
-                                  child: const Text('下载推荐模型 · 约 815 MB'),
+                                  onPressed: () async {
+                                    final notifier = ref.read(
+                                      localAsrProvider.notifier,
+                                    );
+                                    if (model.modelId !=
+                                        LocalAsrModelStatus.nanoW8) {
+                                      await notifier.selectModel(
+                                        LocalAsrModelStatus.nanoW8,
+                                      );
+                                    }
+                                    if (!context.mounted ||
+                                        ref
+                                                .read(localAsrProvider)
+                                                .modelStatus
+                                                .modelId !=
+                                            LocalAsrModelStatus.nanoW8) {
+                                      return;
+                                    }
+                                    await notifier.startModelDownload();
+                                  },
+                                  child: const Text('下载 Nano W8 微调版 · 623 MiB'),
                                 ),
                               TextButton(
                                 onPressed: () => Navigator.push(

@@ -98,9 +98,35 @@ public class AsrSettingsAndModelV011Test {
         assertThrows(IllegalArgumentException.class, () -> updated.updated(Map.of("customCpuMask", "invalid")));
     }
 
+    @Test public void nanoAssetsMatchRelease() throws Exception {
+        for (var file : java.util.List.of(AsrModelManager.NANO_TOKENS, AsrModelManager.NANO_MEL)) {
+            var path = java.nio.file.Path.of("src/main/assets/nano", file.name());
+            assertEquals(file.size(), java.nio.file.Files.size(path));
+            try (var stream = java.nio.file.Files.newInputStream(path)) {
+                assertEquals(file.sha256(), AsrModelManager.sha256(stream, () -> {}));
+            }
+        }
+    }
+
     @Test public void catalogPreservesPinnedEntryAndDefinesUnpinnedImportSlot() {
         var entries = AsrModelManager.builtinModels();
-        assertEquals(3, entries.size());
+        assertEquals(5, entries.size());
+        for (var model : entries.subList(3,5)) {
+            assertTrue(model.displayName().contains("日语 Galgame / ASMR 微调版"));
+            assertTrue(model.displayName().endsWith(model.id().endsWith("w8") ? "W8" : "W4"));
+            assertTrue(AsrModelManager.isNano(model.id()));
+            assertTrue(AsrModelManager.downloadableNano(model.id()));
+            String variant = model.id().equals(AsrModelManager.NANO_W8) ? "w8" : "w4";
+            for (var graph : java.util.List.of(model.main(),model.mmproj())) {
+                assertEquals(64, graph.sha256().length());
+                assertTrue(graph.size() > 100_000_000);
+                assertTrue(AsrModelManager.resolveUrl("huggingface", null, model, graph)
+                    .endsWith("/onnx/" + variant + "/" + graph.name()));
+                assertTrue(AsrModelManager.resolveUrl("hf_mirror", null, model, graph)
+                    .startsWith("https://hf-mirror.com/lycs-selling-doors/"));
+            }
+        }
+        assertFalse(AsrModelManager.downloadableNano(AsrModelManager.NANO_ID));
         assertEquals(AsrModelManager.NANO_ID, entries.get(2).id());
         assertEquals(AsrModelManager.MAIN, entries.get(0).main());
         assertEquals(AsrModelManager.MMPROJ, entries.get(0).mmproj());

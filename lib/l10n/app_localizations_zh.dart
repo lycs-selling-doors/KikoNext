@@ -3641,6 +3641,91 @@ class SZh extends S {
 
   @override
   String get playlistDisplayFormatList => '列表';
+
+  @override
+  String get smartSleep => '智能入睡';
+
+  @override
+  String get smartSleepShort => '智能';
+
+  @override
+  String get smartSleepDescription => '手机熄屏静置一段时间后自动渐弱停播，拿起或点亮屏幕自动重置。';
+
+  @override
+  String get smartSleepStillDuration => '静置时长';
+
+  @override
+  String get smartSleepSensitivity => '防误触灵敏度';
+
+  @override
+  String get smartSleepSensitivityRelaxed => '宽松（床垫）';
+
+  @override
+  String get smartSleepSensitivityStandard => '标准';
+
+  @override
+  String get smartSleepSensitivitySensitive => '灵敏（手持）';
+
+  @override
+  String get smartSleepFadeOut => '护耳渐弱淡出';
+
+  @override
+  String get smartSleepFadeOutOff => '立即暂停';
+
+  @override
+  String smartSleepSeconds(int sec) {
+    return '$sec秒';
+  }
+
+  @override
+  String get smartSleepRequireScreenOff => '仅熄屏后检测';
+
+  @override
+  String get smartSleepRequireScreenOffSubtitle => '亮屏或解锁时自动清零静置计时';
+
+  @override
+  String get smartSleepMaxDuration => '兜底最长播放';
+
+  @override
+  String get smartSleepMaxDurationOff => '不限';
+
+  @override
+  String get smartSleepStopLiveSubtitle => '入睡时停止随听随译';
+
+  @override
+  String get smartSleepStopLiveSubtitleSubtitle => '避免睡着后继续调用离线识别或翻译 API';
+
+  @override
+  String get smartSleepStart => '开启智能入睡';
+
+  @override
+  String get smartSleepCancel => '取消智能入睡';
+
+  @override
+  String get smartSleepWaitingScreenOff => '等待熄屏后开始检测';
+
+  @override
+  String get smartSleepDetectingStillness => '静止检测中';
+
+  @override
+  String get smartSleepFadingOut => '即将入睡 · 音量渐弱中';
+
+  @override
+  String smartSleepStillProgress(String elapsed, String target) {
+    return '已静置 $elapsed / $target';
+  }
+
+  @override
+  String get smartSleepImAwake => '我还没睡（恢复音量）';
+
+  @override
+  String get smartSleepResetStillness => '重新计时';
+
+  @override
+  String get smartSleepUnsupported => '当前设备暂不支持智能入睡检测（需 Android 加速度传感器）。';
+
+  @override
+  String get smartSleepStartFailed => '开启智能入睡失败，无法访问设备传感器。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -7280,4 +7365,89 @@ class SZhHant extends SZh {
 
   @override
   String get playlistDisplayFormatList => '列表';
+
+  @override
+  String get smartSleep => '智慧入睡';
+
+  @override
+  String get smartSleepShort => '智慧';
+
+  @override
+  String get smartSleepDescription => '手機熄屏靜置一段時間後自動漸弱停播，拿起或點亮螢幕自動重置。';
+
+  @override
+  String get smartSleepStillDuration => '靜置時長';
+
+  @override
+  String get smartSleepSensitivity => '防誤觸靈敏度';
+
+  @override
+  String get smartSleepSensitivityRelaxed => '寬鬆（床墊）';
+
+  @override
+  String get smartSleepSensitivityStandard => '標準';
+
+  @override
+  String get smartSleepSensitivitySensitive => '靈敏（手持）';
+
+  @override
+  String get smartSleepFadeOut => '護耳漸弱淡出';
+
+  @override
+  String get smartSleepFadeOutOff => '立即暫停';
+
+  @override
+  String smartSleepSeconds(int sec) {
+    return '$sec秒';
+  }
+
+  @override
+  String get smartSleepRequireScreenOff => '僅熄屏後偵測';
+
+  @override
+  String get smartSleepRequireScreenOffSubtitle => '亮屏或解鎖時自動歸零靜置計時';
+
+  @override
+  String get smartSleepMaxDuration => '保底最長播放';
+
+  @override
+  String get smartSleepMaxDurationOff => '不限';
+
+  @override
+  String get smartSleepStopLiveSubtitle => '入睡時停止隨聽隨譯';
+
+  @override
+  String get smartSleepStopLiveSubtitleSubtitle => '避免睡著後繼續呼叫離線辨識或翻譯 API';
+
+  @override
+  String get smartSleepStart => '開啟智慧入睡';
+
+  @override
+  String get smartSleepCancel => '取消智慧入睡';
+
+  @override
+  String get smartSleepWaitingScreenOff => '等待熄屏後開始偵測';
+
+  @override
+  String get smartSleepDetectingStillness => '靜止偵測中';
+
+  @override
+  String get smartSleepFadingOut => '即將入睡 · 音量漸弱中';
+
+  @override
+  String smartSleepStillProgress(String elapsed, String target) {
+    return '已靜置 $elapsed / $target';
+  }
+
+  @override
+  String get smartSleepImAwake => '我還沒睡（恢復音量）';
+
+  @override
+  String get smartSleepResetStillness => '重新計時';
+
+  @override
+  String get smartSleepUnsupported => '目前裝置暫不支援智慧入睡偵測（需 Android 加速度感應器）。';
+
+  @override
+  String get smartSleepStartFailed => '開啟智慧入睡失敗，無法存取裝置感應器。';
 }

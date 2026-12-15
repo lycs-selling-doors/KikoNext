@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart'
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/audio_gain_settings.dart';
 import '../models/audio_tap_playlist_mode.dart';
 import '../models/llm_api_protocol.dart';
+import '../models/smart_sleep_settings.dart';
 import '../models/sort_options.dart';
 import '../services/secure_storage_service.dart';
 import '../services/storage_service.dart';
@@ -1497,3 +1499,47 @@ final blockedItemsProvider =
     StateNotifierProvider<BlockedItemsNotifier, BlockedItemsState>((ref) {
   return BlockedItemsNotifier();
 });
+
+/// 智能入睡停播偏好设置
+class SmartSleepSettingsNotifier extends StateNotifier<SmartSleepSettings> {
+  static const String preferenceKey = 'smart_sleep_settings_v1';
+
+  bool _changedLocally = false;
+
+  SmartSleepSettingsNotifier() : super(const SmartSleepSettings()) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || _changedLocally) return;
+      final raw = prefs.getString(preferenceKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        state = SmartSleepSettings.fromJson(decoded);
+      }
+    } catch (_) {
+      // Keep default settings if stored JSON is corrupted or unavailable.
+    }
+  }
+
+  Future<void> update(SmartSleepSettings next) async {
+    _changedLocally = true;
+    state = next;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(preferenceKey, jsonEncode(next.toJson()));
+    } catch (_) {
+      // Keep in-memory settings when persistence is unavailable.
+    }
+  }
+}
+
+final smartSleepSettingsProvider =
+    StateNotifierProvider<SmartSleepSettingsNotifier, SmartSleepSettings>((
+      ref,
+    ) {
+      return SmartSleepSettingsNotifier();
+    });

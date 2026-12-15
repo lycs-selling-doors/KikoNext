@@ -35,6 +35,7 @@ import '../widgets/player/lyric_search_sheet.dart';
 import '../widgets/player/player_cover_widget.dart';
 import '../widgets/player/playlist_dialog.dart';
 import '../widgets/player/sleep_timer_dialog.dart';
+import '../widgets/player/smart_sleep_ambient.dart';
 import '../widgets/subtitle_adjustment_dialog.dart';
 import '../widgets/subtitle_polish_dialog.dart';
 import 'local_asr_screen.dart';
@@ -470,6 +471,9 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                 children: [
                   if (ref.watch(liveSubtitleProvider) case final live?)
                     LiveStatusBar(live: live, onStop: _toggleLive),
+                  SmartSleepStatusBanner(
+                    onTap: () => SleepTimerDialog.show(context),
+                  ),
                   if (_showLyricView)
                     Expanded(child: _buildPortraitLyricView(p))
                   else ...[
@@ -478,13 +482,18 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                         child: Consumer(
                           builder: (context, ref, _) {
                             final lyricState = ref.watch(playerLyricsProvider);
+                            final timerState = ref.watch(sleepTimerProvider);
                             final hasLyrics = lyricState.lyrics.isNotEmpty;
-                            return PlayerCoverWidget(
-                              track: track,
-                              workCoverUrl: workCoverUrl,
-                              onTap: hasLyrics
-                                  ? () => setState(() => _showLyricView = true)
-                                  : null,
+                            return SmartSleepCoverAura(
+                              active: timerState.isSmartSleep,
+                              fadingOut: timerState.isFadingOut,
+                              child: PlayerCoverWidget(
+                                track: track,
+                                workCoverUrl: workCoverUrl,
+                                onTap: hasLyrics
+                                    ? () => setState(() => _showLyricView = true)
+                                    : null,
+                              ),
                             );
                           },
                         ),
@@ -641,10 +650,22 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       children: [
-                        PlayerCoverWidget(
-                          track: track,
-                          workCoverUrl: workCoverUrl,
-                          isLandscape: true,
+                        SmartSleepStatusBanner(
+                          onTap: () => SleepTimerDialog.show(context),
+                        ),
+                        Consumer(
+                          builder: (context, ref, _) {
+                            final timerState = ref.watch(sleepTimerProvider);
+                            return SmartSleepCoverAura(
+                              active: timerState.isSmartSleep,
+                              fadingOut: timerState.isFadingOut,
+                              child: PlayerCoverWidget(
+                                track: track,
+                                workCoverUrl: workCoverUrl,
+                                isLandscape: true,
+                              ),
+                            );
+                          },
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -856,8 +877,23 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
             Expanded(
               child: _bottomAction(
                 p,
-                icon: Icons.bedtime_outlined,
-                label: timerState.isActive ? timerState.formattedTime : '定时',
+                icon: timerState.isFadingOut
+                    ? Icons.volume_down_rounded
+                    : timerState.isSmartSleep
+                    ? Icons.nights_stay_rounded
+                    : Icons.bedtime_outlined,
+                iconWidget: timerState.isSmartSleep
+                    ? SmartSleepAnimatedIcon(
+                        active: true,
+                        fadingOut: timerState.isFadingOut,
+                        color: timerState.isFadingOut ? p.orange : p.accent,
+                      )
+                    : null,
+                label: !timerState.isActive
+                    ? '定时'
+                    : (timerState.remainingTime != null
+                          ? timerState.formattedTime
+                          : S.of(context).smartSleepShort),
                 active: timerState.isActive,
                 onTap: () => SleepTimerDialog.show(context),
               ),
@@ -971,6 +1007,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   Widget _bottomAction(
     KikoNextPalette p, {
     required IconData icon,
+    Widget? iconWidget,
     required String label,
     VoidCallback? onTap,
     bool active = false,
@@ -984,7 +1021,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 20, color: fg),
+            iconWidget ?? Icon(icon, size: 20, color: fg),
             const SizedBox(height: 4),
             Text(
               label,
@@ -1122,6 +1159,8 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
         savedKey: config?.key,
         serviceHost: config?.endpoint?.host,
         model: asr.modelStatus.displayName,
+        workId: track.workId,
+        localDirectory: track.subtitleWorkDirPath,
       ),
     );
     if (!mounted ||
@@ -1138,7 +1177,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       track,
       effort: setup.effort,
       setup.key,
-      script: setup.script,
+      scriptAttachment: setup.script,
       config: config,
       batchSize: setup.batch,
       preloadSeconds: setup.preload,
@@ -1312,6 +1351,8 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                                 workId: currentTrack?.workId,
                                 workTitle:
                                     currentTrack?.album ?? currentTrack?.title,
+                                localDirectory:
+                                    currentTrack?.subtitleWorkDirPath,
                               );
                             }
                           : null,

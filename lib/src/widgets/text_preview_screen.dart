@@ -18,7 +18,6 @@ import '../utils/scroll_optimization.dart';
 import '../../l10n/app_localizations.dart';
 import 'scrollable_appbar.dart';
 import 'translation_toggle_button.dart';
-import 'responsive_dialog.dart';
 
 /// 文本预览屏幕
 class TextPreviewScreen extends StatefulWidget {
@@ -66,7 +65,10 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
   bool _hasLoadedContent = false;
   late TextEditingController _textController;
   late TextEditingController _translatedTextController;
-  String _detectedEncoding = 'UTF-8'; // 记录检测到的原始编码
+  List<int>? _rawBytes;
+  String _selectedEncoding = EncodingUtils.autoEncoding;
+  String _detectedEncoding = 'UTF-8'; // 记录当前解码使用的编码
+  bool _saveAsUtf8 = false;
 
   @override
   void initState() {
@@ -110,63 +112,136 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
   }
 
   /// 智能检测文件编码并读取内容
-  /// 支持 UTF-8、GBK、Shift-JIS 等常见编码
+  /// 支持 UTF-8、GBK、Shift-JIS、Big5、EUC-JP 等常见编码
   Future<String> _readFileWithEncoding(File file) async {
     try {
-      final (content, encoding) =
-          await EncodingUtils.readFileWithEncoding(file);
-      _detectedEncoding = encoding;
-      LogService.instance.debug('检测到文件编码: $encoding', tag: 'TextPreview');
-      return content;
+      final bytes = await file.readAsBytes();
+      _rawBytes = bytes;
+      return _decodeBytes(bytes);
     } catch (e) {
       LogService.instance.error('读取文件失败: $e', tag: 'TextPreview');
       rethrow;
     }
   }
 
-  /// 智能解码字节数组
-  /// 尝试多种编码格式：UTF-16LE/BE -> UTF-8 -> GBK -> Shift-JIS -> Latin1
+  /// 使用当前选择的编码（或自动检测）解码字节数组
   String _decodeBytes(List<int> bytes) {
-    final (content, encoding) = EncodingUtils.decodeBytes(bytes);
+    final (content, encoding) = EncodingUtils.decodeWithEncoding(
+      bytes,
+      _selectedEncoding,
+    );
     _detectedEncoding = encoding;
-    LogService.instance.debug('检测到编码: $encoding', tag: 'TextPreview');
+    LogService.instance.debug('使用编码解码: $encoding', tag: 'TextPreview');
     return content;
   }
 
   /// 将字符串编码为字节数组
-  /// 使用检测到的原始编码，保持文件编码一致性
-  List<int> _encodeString(String content) {
-    LogService.instance.debug('使用 $_detectedEncoding 编码保存', tag: 'TextPreview');
-    return EncodingUtils.encodeString(content, _detectedEncoding);
+  List<int> _encodeString(String content, {String? encodingOverride}) {
+    final encoding =
+        encodingOverride ?? (_saveAsUtf8 ? 'UTF-8' : _detectedEncoding);
+    LogService.instance.debug('使用 $encoding 编码保存', tag: 'TextPreview');
+    return EncodingUtils.encodeString(content, encoding);
+  }
+
+  Future<void> _selectEncoding(String encoding) async {
+    if (_selectedEncoding == encoding && _rawBytes != null) return;
+    setState(() {
+      _selectedEncoding = encoding;
+      _errorMessage = null;
+    });
+
+    if (_rawBytes == null) {
+      await _loadTextContent(bypassLegacyTextCache: true);
+      return;
+    }
+
+    final decoded = _decodeBytes(_rawBytes!);
+    if (!mounted) return;
+    setState(() {
+      _content = decoded;
+      _textController.text = decoded;
+      _translatedContent = null;
+      _translatedTextController.clear();
+      _showTranslation = false;
+    });
+    _refreshSearchResults();
   }
 
   void _showSaveOptions() {
-    showBottomSheetMenu(
+    showModalBottomSheet<void>(
       context: context,
-      children: [
-        ListTile(
-          leading: const Icon(Icons.folder_open),
-          title: Text(S.of(context).saveToLocal),
-          subtitle: Text(S.of(context).selectDirectoryToSaveFile),
-          onTap: () {
-            Navigator.pop(context);
-            _saveToLocal();
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.library_books),
-          title: Text(S.of(context).saveToSubtitleLibrary),
-          subtitle: Text(S.of(context).saveToSubtitleLibraryDesc),
-          onTap: () {
-            Navigator.pop(context);
-            _saveToSubtitleLibrary();
-          },
-        ),
-      ],
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final showEncodingChoice = _detectedEncoding != 'UTF-8';
+          final targetEncoding = _saveAsUtf8 ? 'UTF-8' : _detectedEncoding;
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showEncodingChoice)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Row(
+                      children: [
+                        const Text('保存编码'),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 8,
+                            children: [
+                              ChoiceChip(
+                                label: Text('当前 ($_detectedEncoding)'),
+                                selected: !_saveAsUtf8,
+                                onSelected: (_) {
+                                  setState(() => _saveAsUtf8 = false);
+                                  setSheetState(() {});
+                                },
+                              ),
+                              ChoiceChip(
+                                label: const Text('UTF-8'),
+                                selected: _saveAsUtf8,
+                                onSelected: (_) {
+                                  setState(() => _saveAsUtf8 = true);
+                                  setSheetState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.folder_open),
+                  title: Text(S.of(context).saveToLocal),
+                  subtitle: Text(
+                    '${S.of(context).selectDirectoryToSaveFile}（$targetEncoding）',
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _saveToLocal(encodingOverride: targetEncoding);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.library_books),
+                  title: Text(S.of(context).saveToSubtitleLibrary),
+                  subtitle: Text(
+                    '${S.of(context).saveToSubtitleLibraryDesc}（$targetEncoding）',
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _saveToSubtitleLibrary(encodingOverride: targetEncoding);
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _saveToLocal() async {
+  Future<void> _saveToLocal({String? encodingOverride}) async {
     final l10n = S.of(context);
     // 获取当前显示的内容（可能是编辑后的）
     final contentToSave = _getCurrentContent();
@@ -188,7 +263,10 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
         // iOS: 通过分享面板保存
         final tempDir = await getTemporaryDirectory();
         final tempFile = File(path.join(tempDir.path, fileName));
-        final bytes = _encodeString(contentToSave);
+        final bytes = _encodeString(
+          contentToSave,
+          encodingOverride: encodingOverride,
+        );
         await tempFile.writeAsBytes(bytes);
         if (!mounted) return;
         try {
@@ -222,7 +300,10 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
 
         // 写入文件
         final file = File(finalPath);
-        final bytes = _encodeString(contentToSave);
+        final bytes = _encodeString(
+          contentToSave,
+          encodingOverride: encodingOverride,
+        );
         await file.writeAsBytes(bytes);
 
         if (!mounted) return;
@@ -237,7 +318,7 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
     }
   }
 
-  Future<void> _saveToSubtitleLibrary() async {
+  Future<void> _saveToSubtitleLibrary({String? encodingOverride}) async {
     final l10n = S.of(context);
     // 获取当前显示的内容（可能是编辑后的）
     final contentToSave = _getCurrentContent();
@@ -278,8 +359,11 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
 
       // 写入文件
       final file = File(finalPath);
-      // 使用原始编码保存，保持编码一致性
-      final bytes = _encodeString(contentToSave);
+      // 使用选定编码保存
+      final bytes = _encodeString(
+        contentToSave,
+        encodingOverride: encodingOverride,
+      );
       await file.writeAsBytes(bytes);
 
       // 局部刷新缓存以便字幕库更新该目录
@@ -531,7 +615,7 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
     );
   }
 
-  Future<void> _loadTextContent() async {
+  Future<void> _loadTextContent({bool bypassLegacyTextCache = false}) async {
     final l10n = S.of(context);
     setState(() {
       _isLoading = true;
@@ -545,14 +629,18 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
         final localFile = File(localPath);
 
         if (await localFile.exists()) {
-          // 使用智能编码检测读取文件
+          // 读取原始字节并使用当前编码设置解码
           final content = await _readFileWithEncoding(localFile);
           if (!mounted) return;
           setState(() {
             _content = content;
             _textController.text = content;
+            _translatedContent = null;
+            _translatedTextController.clear();
+            _showTranslation = false;
             _isLoading = false;
           });
+          _refreshSearchResults();
           return;
         } else {
           if (!mounted) return;
@@ -567,57 +655,95 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
       if (widget.workId != null &&
           widget.hash != null &&
           widget.hash!.isNotEmpty) {
-        final cachedContent = await CacheService.getCachedTextContent(
+        final cachedBytes = await CacheService.getCachedTextBytes(
           workId: widget.workId!,
           hash: widget.hash!,
-          fileName: null, // TextPreviewScreen doesn't track fileName
+          fileName: widget.title,
         );
 
-        if (cachedContent != null) {
+        if (cachedBytes != null) {
+          _rawBytes = cachedBytes;
+          final content = _decodeBytes(cachedBytes);
           if (!mounted) return;
           setState(() {
-            _content = cachedContent;
-            _textController.text = cachedContent;
+            _content = content;
+            _textController.text = content;
+            _translatedContent = null;
+            _translatedTextController.clear();
+            _showTranslation = false;
             _isLoading = false;
           });
+          _refreshSearchResults();
           return;
         }
       }
 
-      final dio = Dio();
-      final response = await dio.get(
-        widget.textUrl,
-        options: Options(
-          responseType: ResponseType.bytes, // 改为获取字节数据
-          receiveTimeout: const Duration(seconds: 30),
-          headers: StorageService.serverCookieHeaders,
-        ),
-      );
+      try {
+        final dio = Dio();
+        final response = await dio.get(
+          widget.textUrl,
+          options: Options(
+            responseType: ResponseType.bytes, // 获取原始字节数据
+            receiveTimeout: const Duration(seconds: 30),
+            headers: StorageService.serverCookieHeaders,
+          ),
+        );
 
-      if (response.statusCode == 200) {
-        // 使用智能编码检测解码
-        final bytes = response.data as List<int>;
-        final content = _decodeBytes(bytes);
+        if (response.statusCode == 200) {
+          final bytes = response.data as List<int>;
+          _rawBytes = bytes;
+          final content = _decodeBytes(bytes);
 
-        if (widget.workId != null &&
-            widget.hash != null &&
-            widget.hash!.isNotEmpty) {
-          await CacheService.cacheTextContent(
-            workId: widget.workId!,
-            hash: widget.hash!,
-            content: content,
+          if (widget.workId != null &&
+              widget.hash != null &&
+              widget.hash!.isNotEmpty) {
+            await CacheService.cacheTextBytes(
+              workId: widget.workId!,
+              hash: widget.hash!,
+              bytes: bytes,
+            );
+          }
+
+          if (!mounted) return;
+          setState(() {
+            _content = content;
+            _textController.text = content;
+            _translatedContent = null;
+            _translatedTextController.clear();
+            _showTranslation = false;
+            _isLoading = false;
+          });
+          _refreshSearchResults();
+          return;
+        } else {
+          throw Exception(
+            'HTTP ${response.statusCode}: ${response.statusMessage}',
           );
         }
-
-        if (!mounted) return;
-        setState(() {
-          _content = content;
-          _textController.text = content;
-          _isLoading = false;
-        });
-      } else {
-        throw Exception(
-            'HTTP ${response.statusCode}: ${response.statusMessage}');
+      } catch (networkError) {
+        // 离线兜底：若没有原始字节缓存且无需绕过旧缓存，回退旧文本缓存
+        if (!bypassLegacyTextCache &&
+            _selectedEncoding == EncodingUtils.autoEncoding &&
+            widget.workId != null &&
+            widget.hash != null &&
+            widget.hash!.isNotEmpty) {
+          final cachedContent = await CacheService.getCachedTextContent(
+            workId: widget.workId!,
+            hash: widget.hash!,
+            fileName: widget.title,
+          );
+          if (cachedContent != null) {
+            if (!mounted) return;
+            setState(() {
+              _content = cachedContent;
+              _textController.text = cachedContent;
+              _isLoading = false;
+            });
+            _refreshSearchResults();
+            return;
+          }
+        }
+        rethrow;
       }
     } catch (e) {
       if (!mounted) return;
@@ -728,6 +854,55 @@ class _TextPreviewScreenState extends State<TextPreviewScreen> {
               tooltip: _showTranslation
                   ? S.of(context).showOriginal
                   : S.of(context).translateContent,
+            ),
+          if (_content != null)
+            PopupMenuButton<String>(
+              key: const ValueKey('text-preview-encoding-action'),
+              tooltip: '切换编码格式（当前：$_detectedEncoding）',
+              initialValue: _selectedEncoding,
+              onSelected: _selectEncoding,
+              itemBuilder: (context) => [
+                for (final encoding in EncodingUtils.previewEncodings)
+                  PopupMenuItem<String>(
+                    value: encoding,
+                    child: Row(
+                      children: [
+                        Icon(
+                          _selectedEncoding == encoding
+                              ? Icons.check
+                              : Icons.radio_button_unchecked,
+                          size: 18,
+                          color: _selectedEncoding == encoding
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            encoding == EncodingUtils.autoEncoding
+                                ? '自动检测（$_detectedEncoding）'
+                                : EncodingUtils.displayNameForEncoding(
+                                    encoding,
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _detectedEncoding,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const Icon(Icons.arrow_drop_down, size: 18),
+                  ],
+                ),
+              ),
             ),
           IconButton(
             icon: const Icon(Icons.download),

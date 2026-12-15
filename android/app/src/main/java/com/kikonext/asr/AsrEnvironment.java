@@ -74,9 +74,11 @@ final class AsrEnvironment {
         var entry = models.activeModel(configuration.activeModelId());
         var info = engine.runtimeInfo();
         if ("onnx".equals(entry.format())) {
-            var backendModes = info.get("supportedBackends");
             info.putAll(onnx.runtimeInfo());
-            info.put("supportedBackends", backendModes);
+            info.put("runtimeLabel", "ONNX Runtime · CPU");
+            info.put("cpuOnly", true);
+            info.remove("htpVerified");
+            info.remove("htpProbeMessage");
         }
         if (!entry.id().equals(info.get("activeModelId"))) {
             info.put("modelLoaded", false);

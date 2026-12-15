@@ -1532,5 +1532,49 @@
   "proxyModeManualDescription": "Use the HTTP proxy configured below",
   "playlistDisplayFormat": "Playlist layout",
   "playlistDisplayFormatMasonry": "Masonry",
-  "playlistDisplayFormatList": "List"
+  "playlistDisplayFormatList": "List",
+  "smartSleep": "Smart sleep",
+  "smartSleepShort": "Smart",
+  "smartSleepDescription": "Gently fades out and pauses after the phone stays still with screen off; picking it up or waking the screen resets automatically.",
+  "smartSleepStillDuration": "Still duration",
+  "smartSleepSensitivity": "Motion sensitivity",
+  "smartSleepSensitivityRelaxed": "Relaxed (bed)",
+  "smartSleepSensitivityStandard": "Standard",
+  "smartSleepSensitivitySensitive": "Sensitive (hand)",
+  "smartSleepFadeOut": "Ear-friendly fade-out",
+  "smartSleepFadeOutOff": "Instant",
+  "smartSleepSeconds": "{sec}s",
+  "@smartSleepSeconds": {
+    "placeholders": {
+      "sec": {
+        "type": "int"
+      }
+    }
+  },
+  "smartSleepRequireScreenOff": "Detect only when screen is off",
+  "smartSleepRequireScreenOffSubtitle": "Automatically reset stillness when the screen turns on",
+  "smartSleepMaxDuration": "Safety max duration",
+  "smartSleepMaxDurationOff": "Off",
+  "smartSleepStopLiveSubtitle": "Stop live translation on sleep",
+  "smartSleepStopLiveSubtitleSubtitle": "Avoid overnight NPU usage or translation API calls",
+  "smartSleepStart": "Enable smart sleep",
+  "smartSleepCancel": "Cancel smart sleep",
+  "smartSleepWaitingScreenOff": "Waiting for screen off",
+  "smartSleepDetectingStillness": "Monitoring stillness",
+  "smartSleepFadingOut": "Fading out to pause",
+  "smartSleepStillProgress": "Still {elapsed} / {target}",
+  "@smartSleepStillProgress": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "smartSleepImAwake": "I'm awake (restore volume)",
+  "smartSleepResetStillness": "Reset timer",
+  "smartSleepUnsupported": "Smart sleep requires an Android device with an accelerometer.",
+  "smartSleepStartFailed": "Failed to enable smart sleep sensor monitoring."
 }

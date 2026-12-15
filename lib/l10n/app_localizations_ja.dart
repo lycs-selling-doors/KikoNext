@@ -3660,4 +3660,90 @@ class SJa extends S {
 
   @override
   String get playlistDisplayFormatList => 'リスト';
+
+  @override
+  String get smartSleep => 'スマートスリープ';
+
+  @override
+  String get smartSleepShort => 'スマート';
+
+  @override
+  String get smartSleepDescription =>
+      '画面オフで一定時間静止すると音量をフェードアウトして自動停止します。端末を動かすか画面を点けると自動リセットされます。';
+
+  @override
+  String get smartSleepStillDuration => '静止時間';
+
+  @override
+  String get smartSleepSensitivity => '動きの感度';
+
+  @override
+  String get smartSleepSensitivityRelaxed => 'ゆるやか（ベッド）';
+
+  @override
+  String get smartSleepSensitivityStandard => '標準';
+
+  @override
+  String get smartSleepSensitivitySensitive => '高感度（手持ち）';
+
+  @override
+  String get smartSleepFadeOut => 'フェードアウト停止';
+
+  @override
+  String get smartSleepFadeOutOff => '即時停止';
+
+  @override
+  String smartSleepSeconds(int sec) {
+    return '$sec秒';
+  }
+
+  @override
+  String get smartSleepRequireScreenOff => '画面オフ時のみ検出';
+
+  @override
+  String get smartSleepRequireScreenOffSubtitle => '画面点灯やロック解除で静止カウントをリセット';
+
+  @override
+  String get smartSleepMaxDuration => '最大再生時間の上限';
+
+  @override
+  String get smartSleepMaxDurationOff => 'なし';
+
+  @override
+  String get smartSleepStopLiveSubtitle => '停止時にライブ翻訳も終了';
+
+  @override
+  String get smartSleepStopLiveSubtitleSubtitle => '就寝後のオフライン認識や翻訳API消費を防止';
+
+  @override
+  String get smartSleepStart => 'スマートスリープを開始';
+
+  @override
+  String get smartSleepCancel => 'スマートスリープを解除';
+
+  @override
+  String get smartSleepWaitingScreenOff => '画面オフ待機中';
+
+  @override
+  String get smartSleepDetectingStillness => '静止を検出中';
+
+  @override
+  String get smartSleepFadingOut => 'フェードアウト停止中';
+
+  @override
+  String smartSleepStillProgress(String elapsed, String target) {
+    return '静止中 $elapsed / $target';
+  }
+
+  @override
+  String get smartSleepImAwake => 'まだ起きている（音量を戻す）';
+
+  @override
+  String get smartSleepResetStillness => 'リセット';
+
+  @override
+  String get smartSleepUnsupported => 'スマートスリープには加速度センサー搭載の Android 端末が必要です。';
+
+  @override
+  String get smartSleepStartFailed => 'スマートスリープのセンサー監視を開始できませんでした。';
 }

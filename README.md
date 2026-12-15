@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%20arm64--v8a-3DDC84?logo=android)](https://github.com/lycs-selling-doors/KikoNext/releases)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**KikoNext** (`v0.2.0`) 是一款基于上游开源项目 **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** 二次开发的 Android (`arm64-v8a`) ASMR 客户端，融合极简扁平化「Acoustic Studio」界面、端侧离线日语 ASMR 语音听写与实时随听随译能力。
+**KikoNext** (`v0.2.1`) 是一款基于上游开源项目 **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** 二次开发的 Android (`arm64-v8a`) ASMR 客户端，融合极简扁平化「Acoustic Studio」界面、端侧离线日语 ASMR 语音听写与实时随听随译能力。
 
 > **上游与非商用声明**
 > - 本项目基于 **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** 开发并延续 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 开源协议，特此致谢上游作者与全部贡献者。

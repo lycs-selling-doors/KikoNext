@@ -238,6 +238,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
           _buildQuickSummaryBanner(p, state),
           const SizedBox(height: 12),
         ],
+        for (final batch in state.autoPolishBatches) ...[
+          _buildAutoPolishBatchCard(p, state, batch),
+          const SizedBox(height: 12),
+        ],
         if (currentTrack != null) ...[
           FlatSectionCard(
             padding: const EdgeInsets.all(14),
@@ -401,6 +405,89 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     );
   }
 
+  Widget _buildAutoPolishBatchCard(
+    KikoNextPalette p,
+    LocalAsrState state,
+    LocalAsrAutoPolishBatch batch,
+  ) {
+    final byId = {for (final job in state.jobs) job.jobId: job};
+    final doneJobs = batch.jobIds
+        .where((id) => byId[id]?.isCompleted == true)
+        .length;
+    final notifier = ref.read(localAsrProvider.notifier);
+    final (statusText, statusColor) = switch (batch.phase) {
+      AutoPolishPhase.waitingForAsr => (
+        '等待听写完成 ($doneJobs/${batch.jobIds.length} 轨) 后自动合并汉化',
+        p.accent,
+      ),
+      AutoPolishPhase.polishing => (
+        batch.totalBatches > 0
+            ? '正在整部作品合并汉化 (${batch.doneBatches}/${batch.totalBatches} 批)…'
+            : '正在准备整部作品合并汉化…',
+        p.accent,
+      ),
+      AutoPolishPhase.completed => ('整部作品自动汉化已完成', p.green),
+      AutoPolishPhase.failed => (batch.errorMessage ?? '自动汉化失败', p.red),
+    };
+    return FlatSectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome, color: statusColor, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '自动汉化 · ${batch.workTitle}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (batch.phase != AutoPolishPhase.polishing)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: '关闭提示',
+                  onPressed: () =>
+                      notifier.dismissAutoPolishBatch(batch.batchId),
+                  icon: Icon(Icons.close, size: 16, color: p.muted),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(statusText, style: TextStyle(color: statusColor, fontSize: 12.5)),
+          if (batch.phase == AutoPolishPhase.polishing) ...[
+            const SizedBox(height: 8),
+            LinearProgressIndicator(
+              color: p.accent,
+              backgroundColor: p.track,
+              value: batch.totalBatches > 0
+                  ? batch.doneBatches / batch.totalBatches
+                  : null,
+            ),
+          ],
+          if (batch.phase == AutoPolishPhase.failed) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => notifier.retryAutoPolishBatch(batch.batchId),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('重试汉化'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildQuickSummaryBanner(KikoNextPalette p, LocalAsrState state) {
     final modelReady = state.modelStatus.installed;
     final model = state.modelStatus;
@@ -536,9 +623,11 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   '均值 RTF ${job.avgRtf!.toStringAsFixed(3)}',
                   style: TextStyle(color: p.muted, fontSize: 11.5),
                 ),
+              if (job.modelName case final name?)
+                Text(name, style: TextStyle(color: p.muted, fontSize: 11.5)),
               if (job.backend != null && job.backend!.isNotEmpty)
                 Text(
-                  job.backend!,
+                  job.backend == 'ONNX' ? 'ONNX Runtime · CPU' : job.backend!,
                   style: TextStyle(color: p.dim, fontSize: 11.5),
                 ),
             ],
@@ -658,6 +747,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     final model = state.modelStatus;
     final settings = state.settings;
     final supported = runtime.supported;
+    final loaded =
+        runtime.modelLoaded && runtime.activeModelId == model.modelId;
     final activeBuiltin = !model.models.any(
       (entry) => entry.id == model.modelId && !entry.builtin,
     );
@@ -682,7 +773,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Transcribe 2 Nano',
+                      model.displayName,
                       style: TextStyle(
                         color: p.text,
                         fontWeight: FontWeight.w700,
@@ -692,8 +783,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                     const SizedBox(height: 6),
                     Text(
                       model.installed
-                          ? '日语微调版已就绪，听写与随听随译都会使用它。'
-                          : '适合日语对白。选择 Galgame 微调版 ZIP，导入时会自动试运行。',
+                          ? '已用于本地听写和随听随译。'
+                          : '选择 Nano 模型包（ZIP），导入后自动识别版本并试运行。',
                       style: TextStyle(color: p.muted, height: 1.45),
                     ),
                     const SizedBox(height: 10),
@@ -723,7 +814,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                   ],
                 ),
               ),
-            if (activeBuiltin && model.format == 'gguf') ...[
+            if (activeBuiltin &&
+                (model.format == 'gguf' || model.isNanoRelease)) ...[
               FlatSectionCard(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -756,6 +848,13 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    if (model.isNanoRelease)
+                      Text(
+                        model.installed
+                            ? '已用于本地听写和随听随译。'
+                            : '日语 Galgame / ASMR 微调版 · 仅限非商用',
+                        style: TextStyle(color: p.muted, fontSize: 13),
+                      ),
                     if (model.downloading) ...[
                       const SizedBox(height: 12),
                       ClipRRect(
@@ -832,7 +931,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                             controller: _customMirrorController,
                             style: TextStyle(color: p.text, fontSize: 13),
                             decoration: InputDecoration(
-                              hintText: 'https://example.com/gguf-mirror/',
+                              hintText: 'https://example.com/model/',
                               hintStyle: TextStyle(
                                 color: p.dim,
                                 fontSize: 12.5,
@@ -889,7 +988,13 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                                   )
                                 : null,
                             icon: const Icon(Icons.download, size: 16),
-                            label: Text(model.installed ? '模型已安装' : '下载并校验'),
+                            label: Text(
+                              model.installed
+                                  ? '模型已安装'
+                                  : model.isNanoRelease
+                                  ? '下载并校验 · ${model.modelId == LocalAsrModelStatus.nanoW8 ? 623 : 432} MiB'
+                                  : '下载并校验',
+                            ),
                           ),
                         if (model.installed)
                           TextButton.icon(
@@ -1049,7 +1154,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              '推理后端与硬件自检',
+                              '推理引擎与自检',
                               style: TextStyle(
                                 color: p.text,
                                 fontSize: 14.5,
@@ -1058,19 +1163,30 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                             ),
                           ),
                           FlatBadgePill(
-                            label: runtime.modelLoaded ? '模型常驻内存中' : '未加载',
-                            color: (runtime.modelLoaded ? p.green : p.surface2),
-                            textColor: runtime.modelLoaded ? p.green : p.dim,
+                            label: loaded ? '已加载' : '未加载',
+                            color: (loaded ? p.green : p.surface2),
+                            textColor: loaded ? p.green : p.dim,
                           ),
                         ],
                       ),
                       const SizedBox(height: 6),
+                      Text(
+                        model.displayName,
+                        style: TextStyle(
+                          color: p.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
                       _EngineMessage(
-                        runtime.runtimeLabel,
+                        model.format == 'onnx'
+                            ? 'ONNX Runtime · CPU'
+                            : runtime.runtimeLabel,
                         style: TextStyle(color: p.muted, fontSize: 12),
                       ),
                       const SizedBox(height: 10),
-                      if (!runtime.cpuOnly) ...[
+                      if (model.format != 'onnx' && !runtime.cpuOnly) ...[
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
@@ -1093,7 +1209,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           ],
                         ),
                         const SizedBox(height: 10),
-                      ] else
+                      ] else if (model.format != 'onnx')
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Text(
@@ -1101,7 +1217,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                             style: TextStyle(color: p.muted, fontSize: 12),
                           ),
                         ),
-                      if (runtime.htpProbeMessage != null &&
+                      if (model.format != 'onnx' &&
+                          runtime.htpProbeMessage != null &&
                           runtime.htpProbeMessage!.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -1113,18 +1230,30 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                             ),
                           ),
                         ),
-                      if (state.lastSelfTest != null)
+                      if (state.lastSelfTest case final result?)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: FlatSectionCard(
                             color: p.surface2,
                             padding: const EdgeInsets.all(10),
                             child: _EngineMessage(
-                              '${state.lastSelfTest!.ok ? "自检通过" : "自检失败"} · ${state.lastSelfTest!.backend} · '
-                              '${state.lastSelfTest!.offloadedLayers}/${state.lastSelfTest!.totalLayers} 层 · '
-                              '${state.lastSelfTest!.loadMs} ms\n${state.lastSelfTest!.message}',
+                              [
+                                [
+                                  result.ok ? '自检通过' : '自检失败',
+                                  if (result.backend == 'HTP0' &&
+                                      result.totalLayers > 0)
+                                    'HTP0 · 已卸载到 NPU ${result.offloadedLayers}/${result.totalLayers} 层'
+                                  else if (result.backend.isNotEmpty &&
+                                      model.format != 'onnx')
+                                    result.backend,
+                                  if (result.loadMs > 0)
+                                    '模型加载 ${result.loadMs} ms',
+                                ].join(' · '),
+                                if (!result.ok && result.message.isNotEmpty)
+                                  result.message,
+                              ].join('\n'),
                               style: TextStyle(
-                                color: state.lastSelfTest!.ok ? p.green : p.red,
+                                color: result.ok ? p.green : p.red,
                                 fontSize: 12,
                               ),
                             ),
@@ -1160,10 +1289,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                                     size: 16,
                                   ),
                             label: Text(
-                              state.isRunningSelfTest ? '自检中...' : '运行硬件自检',
+                              state.isRunningSelfTest ? '自检中...' : '运行自检',
                             ),
                           ),
-                          if (runtime.modelLoaded)
+                          if (loaded)
                             OutlinedButton.icon(
                               onPressed: supported
                                   ? notifier.unloadRuntime
@@ -1251,7 +1380,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                           ),
                           _choicePill(
                             p,
-                            label: '双小核后台静默',
+                            label: model.format == 'onnx' ? '后台静默' : '双小核后台静默',
                             selected:
                                 settings.performancePreset ==
                                 'silent_background',
@@ -1266,10 +1395,12 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                         ],
                       ),
                       if (settings.performancePreset == 'silent_background')
-                        const Padding(
-                          padding: EdgeInsets.only(top: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
                           child: Text(
-                            '预设默认 2小核taskset + nice=10 + 静默通知，骁龙仍保留HTP0',
+                            model.format == 'onnx'
+                                ? '默认使用双线程和静默通知，不绑定 CPU 核心。'
+                                : '预设默认 2小核taskset + nice=10 + 静默通知，骁龙仍保留HTP0',
                           ),
                         ),
                       const SizedBox(height: 12),
@@ -1479,7 +1610,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 (e) =>
                     e.id == model.modelId ||
                     e.installed ||
-                    e.id == 'transcribe2-nano-galgame' ||
+                    e.id == LocalAsrModelStatus.nanoW8 ||
                     e.id == 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
               ))
                 Padding(
@@ -1536,12 +1667,16 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  entry.id == 'transcribe2-nano-galgame'
-                                      ? '日语对白 · 本地导入'
-                                      : entry.id ==
-                                            'qwen3-asr-0.6b-ja-anime-galgame-q8_0'
-                                      ? '推荐 · 可直接下载'
-                                      : entry.format.toUpperCase(),
+                                  switch (entry.id) {
+                                    LocalAsrModelStatus.nanoW8 =>
+                                      '推荐 · 日语对白与耳语',
+                                    LocalAsrModelStatus.nanoW4 =>
+                                      '轻量 · 日语对白与耳语',
+                                    'transcribe2-nano-galgame' => '离线模型包',
+                                    'qwen3-asr-0.6b-ja-anime-galgame-q8_0' =>
+                                      '日语对白 · 支持硬件加速',
+                                    _ => entry.format.toUpperCase(),
+                                  },
                                   style: TextStyle(
                                     color: p.muted,
                                     fontSize: 11,
@@ -1574,11 +1709,14 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 (e) =>
                     !e.installed &&
                     e.id != model.modelId &&
-                    e.id != 'transcribe2-nano-galgame' &&
+                    e.id != LocalAsrModelStatus.nanoW8 &&
                     e.id != 'qwen3-asr-0.6b-ja-anime-galgame-q8_0',
               ))
                 ListTile(
                   title: Text(entry.displayName),
+                  subtitle: entry.id == LocalAsrModelStatus.nanoW4
+                      ? const Text('轻量版 · 432 MiB')
+                      : null,
                   onTap: enabled
                       ? () => _runModelCommand(
                           () => notifier.selectModel(entry.id),
@@ -1816,7 +1954,7 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     if (track == null) return;
     if (!state.modelStatus.installed) {
       setState(() => _tabIndex = 1);
-      SnackBarUtil.showWarning(context, '请先下载或导入 Qwen3-ASR Galgame Q8_0 模型');
+      SnackBarUtil.showWarning(context, '请先下载或导入听写模型');
       return;
     }
     final trackTitle = track.title;
@@ -1836,10 +1974,10 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     'queued' => '排队中',
     'downloading_audio' => '下载音频',
     'decoding_stereo' => '双声道解码',
-    'vad_segmenting' => 'V3-R18 语音切分',
+    'vad_segmenting' => '语音切分',
     'loading_model' => '加载 ASR 模型',
-    'transcribing' => 'Qwen3-ASR 识别中',
-    'recovering' => 'RTF 恢复重载中',
+    'transcribing' => '识别中',
+    'recovering' => '正在重试',
     'writing_subtitles' => '写入字幕',
     'completed' => '已完成',
     'paused' => '已暂停',
@@ -1877,6 +2015,7 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
     final p = context.kikoPalette;
     final state = ref.watch(localAsrProvider);
     final settings = state.settings;
+    final onnx = state.modelStatus.format == 'onnx';
     final topology = state.runtimeInfo.cpuTopology;
     final notifier = ref.read(localAsrProvider.notifier);
     final enabled = state.runtimeInfo.supported;
@@ -1945,7 +2084,7 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'CPU 亲和性与调度',
+                  onnx ? 'CPU 线程与间隔' : 'CPU 亲和性与调度',
                   style: TextStyle(
                     color: p.text,
                     fontSize: 14.5,
@@ -1953,99 +2092,102 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final mode in modes.entries)
-                      ChoiceChip(
-                        label: Text(mode.value),
-                        selected: settings.cpuAffinityMode == mode.key,
-                        onSelected: enabled
-                            ? (_) => notifier.patchSettings({
-                                'cpuAffinityMode': mode.key,
-                              })
-                            : null,
-                      ),
-                  ],
-                ),
-                if (settings.cpuAffinityMode == 'auto' &&
-                    settings.performancePreset == 'silent_background') ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '后台静默预设自动绑定两个小核',
-                    style: TextStyle(color: p.muted, fontSize: 12),
-                  ),
-                ],
-                if (!topology.tasksetAvailable && enabled) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '设备未提供 taskset',
-                    style: TextStyle(color: p.orange, fontSize: 12),
-                  ),
-                ],
-                if (state.runtimeInfo.activeAffinityMask case final mask?) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    '当前生效掩码 $mask',
-                    style: TextStyle(color: p.muted, fontSize: 12),
-                  ),
-                ],
-                if (topology.cores.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                if (!onnx) ...[
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      for (final core in topology.cores)
-                        FilterChip(
-                          label: Text(_coreLabel(core)),
-                          selected:
-                              manualCores &&
-                              settings.customCpuCores.contains(core.id),
-                          onSelected: enabled && manualCores && core.allowed
-                              ? (selected) {
-                                  final cores = {
-                                    ...ref
-                                        .read(localAsrProvider)
-                                        .settings
-                                        .customCpuCores,
-                                  };
-                                  if (selected) {
-                                    cores.add(core.id);
-                                  } else {
-                                    cores.remove(core.id);
-                                  }
-                                  notifier.patchSettings({
-                                    'customCpuCores': cores.toList()..sort(),
-                                  });
-                                }
+                      for (final mode in modes.entries)
+                        ChoiceChip(
+                          label: Text(mode.value),
+                          selected: settings.cpuAffinityMode == mode.key,
+                          onSelected: enabled
+                              ? (_) => notifier.patchSettings({
+                                  'cpuAffinityMode': mode.key,
+                                })
                               : null,
                         ),
                     ],
                   ),
+                  if (settings.cpuAffinityMode == 'auto' &&
+                      settings.performancePreset == 'silent_background') ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '后台静默预设自动绑定两个小核',
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ],
+                  if (!topology.tasksetAvailable && enabled) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '设备未提供 taskset',
+                      style: TextStyle(color: p.orange, fontSize: 12),
+                    ),
+                  ],
+                  if (state.runtimeInfo.activeAffinityMask
+                      case final mask?) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      '当前生效掩码 $mask',
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ],
+                  if (topology.cores.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final core in topology.cores)
+                          FilterChip(
+                            label: Text(_coreLabel(core)),
+                            selected:
+                                manualCores &&
+                                settings.customCpuCores.contains(core.id),
+                            onSelected: enabled && manualCores && core.allowed
+                                ? (selected) {
+                                    final cores = {
+                                      ...ref
+                                          .read(localAsrProvider)
+                                          .settings
+                                          .customCpuCores,
+                                    };
+                                    if (selected) {
+                                      cores.add(core.id);
+                                    } else {
+                                      cores.remove(core.id);
+                                    }
+                                    notifier.patchSettings({
+                                      'customCpuCores': cores.toList()..sort(),
+                                    });
+                                  }
+                                : null,
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (manualMask)
+                    _settingTile(
+                      context: context,
+                      ref: ref,
+                      keyName: 'customCpuMask',
+                      label: '十六进制 CPU 掩码',
+                      value: settings.customCpuMask,
+                      fallback: '未设置',
+                      enabled: enabled,
+                      parse: (value) {
+                        if (value.isEmpty) return null;
+                        if (value.length > 16386 ||
+                            !RegExp(
+                              r'^(?:0[xX])?[0-9a-fA-F]+$',
+                            ).hasMatch(value)) {
+                          throw const FormatException('请输入十六进制掩码，例如 0x3');
+                        }
+                        return value;
+                      },
+                    ),
+                  const Divider(),
                 ],
-                if (manualMask)
-                  _settingTile(
-                    context: context,
-                    ref: ref,
-                    keyName: 'customCpuMask',
-                    label: '十六进制 CPU 掩码',
-                    value: settings.customCpuMask,
-                    fallback: '未设置',
-                    enabled: enabled,
-                    parse: (value) {
-                      if (value.isEmpty) return null;
-                      if (value.length > 16386 ||
-                          !RegExp(
-                            r'^(?:0[xX])?[0-9a-fA-F]+$',
-                          ).hasMatch(value)) {
-                        throw const FormatException('请输入十六进制掩码，例如 0x3');
-                      }
-                      return value;
-                    },
-                  ),
-                const Divider(),
                 _intSettingTile(
                   context: context,
                   ref: ref,
@@ -2057,17 +2199,18 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
                   optional: true,
                   enabled: enabled,
                 ),
-                _intSettingTile(
-                  context: context,
-                  ref: ref,
-                  keyName: 'customNice',
-                  label: '进程优先级 (nice)',
-                  value: settings.customNice,
-                  min: 0,
-                  max: 19,
-                  optional: true,
-                  enabled: enabled,
-                ),
+                if (!onnx)
+                  _intSettingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'customNice',
+                    label: '进程优先级 (nice)',
+                    value: settings.customNice,
+                    min: 0,
+                    max: 19,
+                    optional: true,
+                    enabled: enabled,
+                  ),
                 _intSettingTile(
                   context: context,
                   ref: ref,
@@ -2091,7 +2234,7 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '解码与内存参数',
+                  onnx ? '内存管理' : '解码与内存参数',
                   style: TextStyle(
                     color: p.text,
                     fontSize: 14.5,
@@ -2099,50 +2242,52 @@ class LocalAsrExpertSettingsScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                _intSettingTile(
-                  context: context,
-                  ref: ref,
-                  keyName: 'batchSize',
-                  label: '批大小 (batchSize)',
-                  value: settings.batchSize,
-                  min: 64,
-                  max: 2048,
-                  optional: false,
-                  enabled: enabled,
-                ),
-                _intSettingTile(
-                  context: context,
-                  ref: ref,
-                  keyName: 'ubatchSize',
-                  label: '微批大小 (ubatchSize)',
-                  value: settings.ubatchSize,
-                  min: 32,
-                  max: 1024,
-                  optional: true,
-                  enabled: enabled,
-                ),
-                _intSettingTile(
-                  context: context,
-                  ref: ref,
-                  keyName: 'contextSize',
-                  label: '上下文长度',
-                  value: settings.contextSize,
-                  min: 512,
-                  max: 8192,
-                  optional: false,
-                  enabled: enabled,
-                ),
-                _intSettingTile(
-                  context: context,
-                  ref: ref,
-                  keyName: 'maxTokens',
-                  label: '最大输出 token 数',
-                  value: settings.maxTokens,
-                  min: 32,
-                  max: 1024,
-                  optional: false,
-                  enabled: enabled,
-                ),
+                if (!onnx) ...[
+                  _intSettingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'batchSize',
+                    label: '批大小 (batchSize)',
+                    value: settings.batchSize,
+                    min: 64,
+                    max: 2048,
+                    optional: false,
+                    enabled: enabled,
+                  ),
+                  _intSettingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'ubatchSize',
+                    label: '微批大小 (ubatchSize)',
+                    value: settings.ubatchSize,
+                    min: 32,
+                    max: 1024,
+                    optional: true,
+                    enabled: enabled,
+                  ),
+                  _intSettingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'contextSize',
+                    label: '上下文长度',
+                    value: settings.contextSize,
+                    min: 512,
+                    max: 8192,
+                    optional: false,
+                    enabled: enabled,
+                  ),
+                  _intSettingTile(
+                    context: context,
+                    ref: ref,
+                    keyName: 'maxTokens',
+                    label: '最大输出 token 数',
+                    value: settings.maxTokens,
+                    min: 32,
+                    max: 1024,
+                    optional: false,
+                    enabled: enabled,
+                  ),
+                ],
                 _intSettingTile(
                   context: context,
                   ref: ref,

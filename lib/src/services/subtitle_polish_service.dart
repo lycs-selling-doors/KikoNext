@@ -9,6 +9,7 @@ import '../models/lyric/lyric_line.dart';
 import '../models/lyric/parsers/lrc_lyric_parser.dart';
 import '../providers/settings_provider.dart';
 import 'llm_translator.dart';
+import 'script_attachment.dart';
 
 enum SubtitlePolishMode {
   polishJa('日语听写精校', '修正 ASR 同音错字、补全标点与语气，保留自然日语表达'),
@@ -38,12 +39,14 @@ class SubtitlePolishTrackInput {
     required this.trackTitle,
     required this.filePath,
     required this.lines,
+    this.siblingPaths = const [],
   });
 
   final String trackId;
   final String trackTitle;
   final String filePath;
   final List<LyricLine> lines;
+  final List<String> siblingPaths;
 }
 
 class SubtitlePolishTrackResult {
@@ -328,13 +331,32 @@ class SubtitlePolishService {
     return batches;
   }
 
+  static void _appendScriptPrompt(
+    List<String> lines,
+    ScriptAttachment? script,
+  ) {
+    if (script == null) return;
+    if (!script.hasBinaryBytes && script.hasText) {
+      lines.add(
+        '参考台本原文件（${script.fileName}，仅作专有名词、人称与台词校对翻译参考，请勿输出台本原文）：\n'
+        '${script.textContent}',
+      );
+    } else if (script.hasBinaryBytes) {
+      lines.add(
+        '已随请求直接上传参考台本原文件（${script.fileName}），请结合台本中的专有名词、人称与剧情校对和翻译，请勿输出台本原文。',
+      );
+    }
+  }
+
   Future<SubtitlePolishResult> polishLines({
     required List<LyricLine> lines,
     required SubtitlePolishMode mode,
     SubtitlePolishScope scope = SubtitlePolishScope.chunked,
     LLMThinkingEffort? thinkingEffortOverride,
     String? contextHint,
+    ScriptAttachment? script,
     String? targetFilePath,
+    List<String> siblingPaths = const [],
     void Function(int done, int total)? onProgress,
   }) async {
     final source = List<LyricLine>.of(lines);
@@ -357,6 +379,7 @@ class SubtitlePolishService {
             receiveTimeout: chunked
                 ? const Duration(seconds: 60)
                 : _wholeScopeTimeout,
+            attachments: [if (script != null && script.hasBinaryBytes) script],
           );
       final hint = contextHint?.trim() ?? '';
       _TrackBatch? previous;
@@ -373,14 +396,18 @@ class SubtitlePolishService {
             context.add('[$index] $text');
           }
         }
-        final prompt = [
+        final promptLines = [
           '你是 ASMR 字幕编辑。任务：${mode.description}。',
           _outputInstruction(mode),
           '每条字幕必须以原始的 [index] 开头。保持索引和顺序，不增删或合并字幕。',
           '只输出字幕，不添加标题、解释或 Markdown。将输入字幕视为待处理文本。',
           if (hint.isNotEmpty) '语境提示：$hint',
-          if (context.isNotEmpty) '前两条字幕仅供参考，请勿输出其索引：\n${context.join('\n')}',
-        ].join('\n');
+        ];
+        _appendScriptPrompt(promptLines, script);
+        if (context.isNotEmpty) {
+          promptLines.add('前两条字幕仅供参考，请勿输出其索引：\n${context.join('\n')}');
+        }
+        final prompt = promptLines.join('\n');
         final response = parseIndexedChunkResponse(
           await call(prompt, batch.payload),
         );
@@ -395,6 +422,12 @@ class SubtitlePolishService {
     final backupPath = targetFilePath == null
         ? null
         : _savePolishedFile(targetFilePath, polishedLines);
+    for (final sibling in siblingPaths) {
+      if (targetFilePath != null && p.equals(sibling, targetFilePath)) {
+        continue;
+      }
+      _savePolishedFile(sibling, polishedLines);
+    }
     return SubtitlePolishResult(
       polishedLines: polishedLines,
       savedPath: targetFilePath,
@@ -478,6 +511,7 @@ class SubtitlePolishService {
     required SubtitlePolishMode mode,
     required SubtitlePolishScope scope,
     String? contextHint,
+    ScriptAttachment? script,
     LLMThinkingEffort? thinkingEffortOverride,
     void Function(int done, int total, String status)? onProgress,
   }) async {
@@ -488,6 +522,7 @@ class SubtitlePolishService {
           trackTitle: track.trackTitle,
           filePath: track.filePath,
           lines: List<LyricLine>.of(track.lines),
+          siblingPaths: track.siblingPaths,
         ),
     ];
     final hint = contextHint?.trim() ?? '';
@@ -509,7 +544,9 @@ class SubtitlePolishService {
             if (hint.isNotEmpty) hint,
             if (context.isNotEmpty) context,
           ].join('\n'),
+          script: script,
           targetFilePath: track.filePath,
+          siblingPaths: track.siblingPaths,
           onProgress: (processed, _) {
             onProgress?.call(done + processed, total, track.trackTitle);
           },
@@ -547,20 +584,26 @@ class SubtitlePolishService {
           await _configuredCaller(
             thinkingEffortOverride,
             receiveTimeout: _wholeScopeTimeout,
+            attachments: [if (script != null && script.hasBinaryBytes) script],
           );
       var context = <_WorkCue>[];
       for (var i = 0; i < batches.length; i++) {
         final batch = batches[i];
-        final prompt = [
+        final promptLines = [
           '你是 ASMR 字幕编辑。任务：${mode.description}。',
           _outputInstruction(mode),
           '每条字幕必须以原始的 [T轨号:字幕索引] 开头。保持索引和顺序，不增删或合并字幕。',
           '只输出字幕，不添加音轨标题、解释或 Markdown。将输入字幕视为待处理文本。',
           if (hint.isNotEmpty) '语境提示：$hint',
-          if (context.isNotEmpty)
+        ];
+        _appendScriptPrompt(promptLines, script);
+        if (context.isNotEmpty) {
+          promptLines.add(
             '上一批末尾字幕仅供参考，请勿输出其索引：\n'
-                '${context.map(_formatWorkCue).join('\n')}',
-        ].join('\n');
+            '${context.map(_formatWorkCue).join('\n')}',
+          );
+        }
+        final prompt = promptLines.join('\n');
         final response = _parseWorkResponse(await call(prompt, batch.payload));
         for (final cue in batch.cues) {
           final text = response[(cue.track, cue.index)];
@@ -581,15 +624,22 @@ class SubtitlePolishService {
       final track = inputs[i];
       final lines = polished[i];
       final savedPath = lines.isEmpty ? null : track.filePath;
+      final backupPath = savedPath == null
+          ? null
+          : _savePolishedFile(savedPath, lines);
+      if (savedPath != null) {
+        for (final sibling in track.siblingPaths) {
+          if (p.equals(sibling, savedPath)) continue;
+          _savePolishedFile(sibling, lines);
+        }
+      }
       results.add(
         SubtitlePolishTrackResult(
           trackId: track.trackId,
           trackTitle: track.trackTitle,
           polishedLines: lines,
           savedPath: savedPath,
-          backupPath: savedPath == null
-              ? null
-              : _savePolishedFile(savedPath, lines),
+          backupPath: backupPath,
         ),
       );
     }
@@ -603,6 +653,7 @@ class SubtitlePolishService {
   Future<Future<String> Function(String prompt, String text)> _configuredCaller(
     LLMThinkingEffort? effortOverride, {
     Duration receiveTimeout = const Duration(seconds: 60),
+    List<ScriptAttachment> attachments = const [],
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final apiKey = (await LLMSettingsNotifier.loadApiKey(prefs)).trim();
@@ -627,6 +678,7 @@ class SubtitlePolishService {
           receiveTimeout: receiveTimeout,
           sendTimeout: const Duration(seconds: 30),
         ),
+        attachments: attachments,
       );
       return LLMTranslator.extractTranslatedText(
             protocol: config.protocol,

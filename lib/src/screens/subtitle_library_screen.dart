@@ -433,6 +433,7 @@ class _SubtitleLibraryScreenState extends ConsumerState<SubtitleLibraryScreen> {
         context,
         workId: workId,
         workTitle: title,
+        localDirectory: directory,
         preloadedTracks: tracks,
       );
     } catch (_) {

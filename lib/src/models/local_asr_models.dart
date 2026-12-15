@@ -226,6 +226,10 @@ class LocalAsrModelEntry {
 }
 
 class LocalAsrModelStatus {
+  static const nanoW8 = 'transcribe2-nano-galgame-w8';
+  static const nanoW4 = 'transcribe2-nano-galgame-w4';
+  bool get isNanoRelease => modelId == nanoW8 || modelId == nanoW4;
+
   const LocalAsrModelStatus({
     required this.modelId,
     required this.displayName,
@@ -467,6 +471,7 @@ class LocalAsrSettings {
 
 class LocalAsrSelfTestResult {
   const LocalAsrSelfTestResult({
+    this.modelId,
     required this.ok,
     required this.backend,
     required this.offloadedLayers,
@@ -477,6 +482,7 @@ class LocalAsrSelfTestResult {
 
   final bool ok;
   final String backend;
+  final String? modelId;
   final int offloadedLayers;
   final int totalLayers;
   final int loadMs;
@@ -484,6 +490,7 @@ class LocalAsrSelfTestResult {
 
   factory LocalAsrSelfTestResult.fromMap(Map<Object?, Object?> map) {
     return LocalAsrSelfTestResult(
+      modelId: map["modelId"]?.toString(),
       ok: map['ok'] == true,
       backend: map['backend']?.toString() ?? '',
       offloadedLayers: (map['offloadedLayers'] as num?)?.toInt() ?? 0,
@@ -507,6 +514,8 @@ class LocalAsrJob {
     this.latestRtf,
     this.avgRtf,
     this.backend,
+    this.modelId,
+    this.modelName,
     this.lrcPath,
     this.vttPath,
     this.error,
@@ -525,6 +534,8 @@ class LocalAsrJob {
   final double? latestRtf;
   final double? avgRtf;
   final String? backend;
+  final String? modelId;
+  final String? modelName;
   final String? lrcPath;
   final String? vttPath;
   final String? error;
@@ -558,6 +569,8 @@ class LocalAsrJob {
       latestRtf: (map['latestRtf'] as num?)?.toDouble(),
       avgRtf: (map['avgRtf'] as num?)?.toDouble(),
       backend: map['backend']?.toString(),
+      modelId: map['modelId']?.toString(),
+      modelName: map['modelName']?.toString(),
       lrcPath: map['lrcPath']?.toString(),
       vttPath: map['vttPath']?.toString(),
       error: map['error']?.toString(),

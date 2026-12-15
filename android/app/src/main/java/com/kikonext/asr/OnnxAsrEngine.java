@@ -110,7 +110,7 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
         if (loaded != null && loaded.files().equals(files) && loaded.threads() == threads) return loaded;
         closeSession();
         long start = System.nanoTime();
-        if (AsrModelManager.NANO_ID.equals(files.entry().id())) {
+        if (AsrModelManager.isNano(files.entry().id())) {
             var nano = new NanoTranscriber(files, threads);
             loaded = new Loaded(files, threads, null, null, List.of(), null,
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), nano);
@@ -553,7 +553,7 @@ final class OnnxAsrEngine implements AsrInferenceBackend {
     }
 
     private static Map<String, Object> selfTestResult(boolean ok, long loadMs, String message) {
-        return Map.of("ok", ok, "backend", BACKEND, "offloadedLayers", 0, "totalLayers", 0,
+        return Map.of("ok", ok, "backend", BACKEND,
                 "loadMs", loadMs, "message", message);
     }
 

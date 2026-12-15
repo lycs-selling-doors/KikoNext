@@ -3789,4 +3789,94 @@ class SRu extends S {
 
   @override
   String get playlistDisplayFormatList => 'Список';
+
+  @override
+  String get smartSleep => 'Умный сон';
+
+  @override
+  String get smartSleepShort => 'Умный';
+
+  @override
+  String get smartSleepDescription =>
+      'Плавно снижает громкость и ставит на паузу, когда телефон неподвижен с выключенным экраном; движение или включение экрана сбрасывает таймер.';
+
+  @override
+  String get smartSleepStillDuration => 'Время неподвижности';
+
+  @override
+  String get smartSleepSensitivity => 'Чувствительность';
+
+  @override
+  String get smartSleepSensitivityRelaxed => 'Низкая (кровать)';
+
+  @override
+  String get smartSleepSensitivityStandard => 'Стандартная';
+
+  @override
+  String get smartSleepSensitivitySensitive => 'Высокая (в руках)';
+
+  @override
+  String get smartSleepFadeOut => 'Плавное затухание';
+
+  @override
+  String get smartSleepFadeOutOff => 'Сразу';
+
+  @override
+  String smartSleepSeconds(int sec) {
+    return '$sec с';
+  }
+
+  @override
+  String get smartSleepRequireScreenOff => 'Только при выключенном экране';
+
+  @override
+  String get smartSleepRequireScreenOffSubtitle =>
+      'Сбрасывать таймер при включении экрана';
+
+  @override
+  String get smartSleepMaxDuration => 'Макс. длительность';
+
+  @override
+  String get smartSleepMaxDurationOff => 'Нет';
+
+  @override
+  String get smartSleepStopLiveSubtitle => 'Останавливать живой перевод';
+
+  @override
+  String get smartSleepStopLiveSubtitleSubtitle =>
+      'Предотвращает расход NPU и API перевода ночью';
+
+  @override
+  String get smartSleepStart => 'Включить умный сон';
+
+  @override
+  String get smartSleepCancel => 'Отключить умный сон';
+
+  @override
+  String get smartSleepWaitingScreenOff => 'Ожидание выключения экрана';
+
+  @override
+  String get smartSleepDetectingStillness => 'Контроль неподвижности';
+
+  @override
+  String get smartSleepFadingOut => 'Плавное затухание';
+
+  @override
+  String smartSleepStillProgress(String elapsed, String target) {
+    return 'Неподвижен $elapsed / $target';
+  }
+
+  @override
+  String get smartSleepImAwake => 'Я не сплю (вернуть звук)';
+
+  @override
+  String get smartSleepResetStillness => 'Сбросить';
+
+  @override
+  String get smartSleepUnsupported =>
+      'Для умного сна требуется Android-устройство с акселерометром.';
+
+  @override
+  String get smartSleepStartFailed =>
+      'Не удалось запустить датчик для умного сна.';
 }

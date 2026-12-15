@@ -3767,4 +3767,94 @@ class SEn extends S {
 
   @override
   String get playlistDisplayFormatList => 'List';
+
+  @override
+  String get smartSleep => 'Smart sleep';
+
+  @override
+  String get smartSleepShort => 'Smart';
+
+  @override
+  String get smartSleepDescription =>
+      'Gently fades out and pauses after the phone stays still with screen off; picking it up or waking the screen resets automatically.';
+
+  @override
+  String get smartSleepStillDuration => 'Still duration';
+
+  @override
+  String get smartSleepSensitivity => 'Motion sensitivity';
+
+  @override
+  String get smartSleepSensitivityRelaxed => 'Relaxed (bed)';
+
+  @override
+  String get smartSleepSensitivityStandard => 'Standard';
+
+  @override
+  String get smartSleepSensitivitySensitive => 'Sensitive (hand)';
+
+  @override
+  String get smartSleepFadeOut => 'Ear-friendly fade-out';
+
+  @override
+  String get smartSleepFadeOutOff => 'Instant';
+
+  @override
+  String smartSleepSeconds(int sec) {
+    return '${sec}s';
+  }
+
+  @override
+  String get smartSleepRequireScreenOff => 'Detect only when screen is off';
+
+  @override
+  String get smartSleepRequireScreenOffSubtitle =>
+      'Automatically reset stillness when the screen turns on';
+
+  @override
+  String get smartSleepMaxDuration => 'Safety max duration';
+
+  @override
+  String get smartSleepMaxDurationOff => 'Off';
+
+  @override
+  String get smartSleepStopLiveSubtitle => 'Stop live translation on sleep';
+
+  @override
+  String get smartSleepStopLiveSubtitleSubtitle =>
+      'Avoid overnight NPU usage or translation API calls';
+
+  @override
+  String get smartSleepStart => 'Enable smart sleep';
+
+  @override
+  String get smartSleepCancel => 'Cancel smart sleep';
+
+  @override
+  String get smartSleepWaitingScreenOff => 'Waiting for screen off';
+
+  @override
+  String get smartSleepDetectingStillness => 'Monitoring stillness';
+
+  @override
+  String get smartSleepFadingOut => 'Fading out to pause';
+
+  @override
+  String smartSleepStillProgress(String elapsed, String target) {
+    return 'Still $elapsed / $target';
+  }
+
+  @override
+  String get smartSleepImAwake => 'I\'m awake (restore volume)';
+
+  @override
+  String get smartSleepResetStillness => 'Reset timer';
+
+  @override
+  String get smartSleepUnsupported =>
+      'Smart sleep requires an Android device with an accelerometer.';
+
+  @override
+  String get smartSleepStartFailed =>
+      'Failed to enable smart sleep sensor monitoring.';
 }

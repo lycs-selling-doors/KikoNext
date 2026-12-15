@@ -81,15 +81,45 @@ final class AsrModelManager {
     }
 
     static final String NANO_ID = "transcribe2-nano-galgame";
+    static final String NANO_W8 = NANO_ID + "-w8";
+    static final String NANO_W4 = NANO_ID + "-w4";
+    private static final String NANO_REPO = "/lycs-selling-doors/cohere-transcribe-2.0-nano-ja-galgame-asmr"
+            + "/resolve/319bfd199b43726e9ee36b690869cef62d98fb19/onnx/";
+    static final ModelFile NANO_TOKENS = new ModelFile("tokens.txt", 118276,
+            "658f83146a74e2735e671067333ec33ae7c1134486f5b3586ca7079954dd5fd3");
+    static final ModelFile NANO_MEL = new ModelFile("nemo128.onnx", 138824,
+            "5b4a84c52eeaa615dc46d781cc7e4598f9b432184831d57493c48adcd01371a9");
+
+    static boolean downloadableNano(String id) {
+        return NANO_W8.equals(id) || NANO_W4.equals(id);
+    }
+
+    static boolean isNano(String id) {
+        return NANO_ID.equals(id) || downloadableNano(id);
+    }
+
+    private static ModelEntry nano(boolean compact) {
+        return new ModelEntry(compact ? NANO_W4 : NANO_W8,
+                "Transcribe 2 Nano · 日语 Galgame / ASMR 微调版 · " + (compact ? "W4" : "W8"), "onnx", true,
+                "encoder.onnx", compact ? 345679062L : 507553234L,
+                compact ? "5319df7fdd050aa5da02f1faaf0c0c6655ee3d2630e71c76aac4bd20ab9a19f0"
+                        : "0635ccf6462bfb34e2c765a25ee92054d099a9cc93e1c70adb4ab3c58a42430b",
+                "decoder.onnx", compact ? 107475924L : 145224721L,
+                compact ? "03d4316640219e9d18e9dfb1c4f4316d712ba5252b5c1775e657e94c1f8b98b9"
+                        : "17169e0b960aa08d824e470aeece4fda1221302079fa8d7dc6d98a121b7c3c05",
+                NANO_TOKENS.name(), NANO_MEL.name(), null, null,
+                NANO_REPO + (compact ? "w4/" : "w8/"), Map.of());
+    }
+
     static List<ModelEntry> builtinModels() {
         return List.of(new ModelEntry(MODEL_ID, DISPLAY_NAME, "gguf", true, MAIN.name(), MAIN.size(), MAIN.sha256(),
                         MMPROJ.name(), MMPROJ.size(), MMPROJ.sha256(), null, null, null, null, REPO_PATH, Map.of()),
                 new ModelEntry(QWEN_17B_ID, "Qwen3-ASR-1.7B (Q4_K_M / 自定义导入)", "gguf", true,
                         "Qwen3-ASR-1.7B-Q4_K_M.gguf", -1, null, "mmproj-Qwen3-ASR-1.7B-Q8_0.gguf", -1, null,
                         null, null, null, null, "/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/main/", Map.of()),
-                new ModelEntry(NANO_ID, "Transcribe 2 Nano · Galgame", "onnx", true,
+                new ModelEntry(NANO_ID, "Transcribe 2 Nano · 本地导入", "onnx", true,
                         "encoder.onnx", -1, null, "decoder.onnx", -1, null, "tokens.txt", "nemo128.onnx",
-                        null, null, null, Map.of()));
+                        null, null, null, Map.of()), nano(false), nano(true));
     }
 
     record ModelFiles(ModelEntry entry, File main, File mmproj, File tokens, File cmvn, long revision) {}
@@ -107,6 +137,63 @@ final class AsrModelManager {
     private final Map<String, Long> revisions = new LinkedHashMap<>();
     private long revision;
     private String downloadingModelId;
+    private ModelEntry importedRelease;
+
+    synchronized String displayName(ModelEntry model) {
+        if (NANO_ID.equals(model.id()) && importedRelease != null) {
+            return importedRelease.displayName() + "（本地导入）";
+        }
+        return model.displayName();
+    }
+
+    // Only label an offline ZIP as the published fine-tune if all four files match.
+    static ModelEntry identifyNano(Path directory) throws IOException {
+        for (var release : List.of(nano(false), nano(true))) {
+            if (Files.size(directory.resolve(release.mainFileName())) != release.mainSize()) continue;
+            for (var file : List.of(release.main(), release.mmproj(), NANO_TOKENS, NANO_MEL)) {
+                Path path = directory.resolve(file.name());
+                if (Files.size(path) != file.size()) return null;
+                try (InputStream input = Files.newInputStream(path)) {
+                    if (!file.sha256().equals(sha256(input, () -> {}))) return null;
+                }
+            }
+            return release;
+        }
+        return null;
+    }
+
+    // Existing imports have no release label. Cache by file identity in private storage.
+    private void identifyExistingNano() {
+        ModelEntry local;
+        long version;
+        synchronized (this) {
+            local = entries.get(NANO_ID);
+            if (!installed(local)) return;
+            version = revisions.getOrDefault(NANO_ID, 0L);
+        }
+        var prefs = context.getSharedPreferences("nano_identity", Context.MODE_PRIVATE);
+        StringBuilder key = new StringBuilder(NANO_REPO);
+        for (String name : List.of(local.mainFileName(), local.mmprojFileName(),
+                local.tokensFileName(), local.cmvnFileName())) {
+            File file = path(local, name);
+            key.append('/').append(file.length()).append('/').append(file.lastModified());
+        }
+        String cached = prefs.getString("files", "").equals(key.toString())
+                ? prefs.getString("variant", null) : null;
+        try {
+            ModelEntry match = cached == null ? identifyNano(folder(local).toPath())
+                    : downloadableNano(cached) ? nano(NANO_W4.equals(cached)) : null;
+            synchronized (this) {
+                if (version != revisions.getOrDefault(NANO_ID, 0L)) return;
+                if (cached == null) prefs.edit().putString("files", key.toString())
+                        .putString("variant", match == null ? "" : match.id()).apply();
+                importedRelease = match;
+                if (match != null) publish();
+            }
+        } catch (IOException ignored) {
+            // Keep the generic local label if a file was removed during verification.
+        }
+    }
     private long currentTotal;
     private final OkHttpClient http;
     private final AsrSettingsStore settings;
@@ -154,7 +241,7 @@ final class AsrModelManager {
         return resolveUrl(mode, customBase, builtinModels().get(0), file);
     }
 
-    private static String resolveUrl(String mode, String customBase, ModelEntry model, ModelFile file) {
+    static String resolveUrl(String mode, String customBase, ModelEntry model, ModelFile file) {
         String base = switch (mode) {
             case "huggingface" -> model.repoPath() == null ? model.downloadBaseUrl() : "https://huggingface.co" + model.repoPath();
             case "hf_mirror" -> model.repoPath() == null ? model.downloadBaseUrl() : "https://hf-mirror.com" + model.repoPath();
@@ -206,6 +293,8 @@ final class AsrModelManager {
     private boolean installed(ModelEntry model) {
         if (!installed(model, model.main())) return false;
         if ("gguf".equals(model.format())) return installed(model, model.mmproj());
+        if (downloadableNano(model.id())) return installed(model, model.mmproj())
+                && installed(model, NANO_TOKENS) && installed(model, NANO_MEL);
         if (NANO_ID.equals(model.id()) && (!installed(model, model.mmproj())
                 || !installed(model, new ModelFile(model.cmvnFileName(), -1, null)))) return false;
         return installed(model, new ModelFile(model.tokensFileName(), -1, null));
@@ -232,7 +321,7 @@ final class AsrModelManager {
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("modelId", model.id());
         status.put("activeModelId", model.id());
-        status.put("displayName", model.displayName());
+        status.put("displayName", displayName(model));
         status.put("format", model.format());
         status.put("installed", ready);
         status.put("downloading", busy);
@@ -247,13 +336,17 @@ final class AsrModelManager {
         status.put("cmvnFile", auxiliaryStatus(model, model.cmvnFileName()));
         status.put("mirrorMode", prefs.mirrorMode());
         status.put("customBaseUrl", prefs.customBaseUrl());
-        status.put("models", entries.values().stream().map(this::entryStatus).collect(Collectors.toList()));
+        status.put("models", entries.values().stream()
+                .filter(entry -> importedRelease == null || !entry.id().equals(importedRelease.id())
+                        || entry.id().equals(model.id()) || installed(entry))
+                .map(this::entryStatus).collect(Collectors.toList()));
         status.put("vadCustomInstalled", prefs.customVadPath() != null && new File(prefs.customVadPath()).isFile());
         return status;
     }
 
     private Map<String, Object> entryStatus(ModelEntry model) {
         var map = model.toMap();
+        map.put("displayName", displayName(model));
         map.put("installed", installed(model));
         map.put("mainFile", fileStatus(model, model.main()));
         map.put("mmprojFile", fileStatus(model, model.mmproj()));
@@ -288,7 +381,7 @@ final class AsrModelManager {
         if (downloading || importing || deleting) throw new IllegalStateException("A model operation is finishing");
         var prefs = settings.get();
         var model = requireModel(arguments.get("modelId") instanceof String id ? id : activeModel(prefs.activeModelId()).id());
-        if (!"gguf".equals(model.format())) throw new IllegalArgumentException("Import ONNX files through the document picker");
+        if (!"gguf".equals(model.format()) && !downloadableNano(model.id())) throw new IllegalArgumentException("Import ONNX files through the document picker");
         Object mode = arguments.containsKey("mirrorMode") ? arguments.get("mirrorMode") : prefs.mirrorMode();
         Object base = arguments.containsKey("customBaseUrl") ? arguments.get("customBaseUrl") : prefs.customBaseUrl();
         if (!(mode instanceof String mirror) || (base != null && !(base instanceof String))) {
@@ -333,6 +426,10 @@ final class AsrModelManager {
     private void download(ModelEntry model, String mainUrl, String projectorUrl, boolean upstreamQ4) {
         try {
             Files.createDirectories(folder(model).toPath());
+            if (downloadableNano(model.id())) {
+                installNanoAsset(model, NANO_TOKENS);
+                installNanoAsset(model, NANO_MEL);
+            }
             if (upstreamQ4) downloadFile(model, model.mmproj(), projectorUrl);
             try {
                 downloadFile(model, model.main(), mainUrl);
@@ -359,6 +456,18 @@ final class AsrModelManager {
                 notifyAll();
                 publish();
             }
+        }
+    }
+
+    private void installNanoAsset(ModelEntry model, ModelFile file) throws IOException {
+        checkCancelled();
+        Path temp = part(model, file).toPath();
+        try (InputStream in = context.getAssets().open("nano/" + file.name())) {
+            Files.copy(in, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            verify(file, temp.toFile(), this::checkCancelled);
+            SubtitleWriter.replace(temp, path(model, file.name()).toPath());
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 
@@ -442,6 +551,7 @@ final class AsrModelManager {
     }
 
     private static ModelFile importSpec(ModelEntry model, String kind) {
+        if (downloadableNano(model.id())) throw new IllegalArgumentException("Use the local Nano ZIP slot for imports");
         if (NANO_ID.equals(model.id())) {
             if ("nano".equals(kind)) return model.main();
             throw new IllegalArgumentException("Import a Nano bundle");
@@ -516,9 +626,11 @@ final class AsrModelManager {
                     stage.resolve(model.mmprojFileName()).toFile(), stage.resolve(model.tokensFileName()).toFile(),
                     stage.resolve(model.cmvnFileName()).toFile(), 0);
             validator.validate(files);
+            ModelEntry match = identifyNano(stage);
             synchronized (this) {
                 var dest = folder(model).toPath();
                 replaceNanoDirectory(stage, dest);
+                importedRelease = match;
                 revisions.put(model.id(), ++revision);
                 error = null;
                 publish();
@@ -665,6 +777,7 @@ final class AsrModelManager {
                 }
             }
             revisions.put(model.id(), ++revision);
+            if (NANO_ID.equals(model.id())) importedRelease = null;
             if (!model.builtin()) {
                 var updated = new LinkedHashMap<>(entries);
                 updated.remove(model.id());
@@ -724,6 +837,7 @@ final class AsrModelManager {
 
     synchronized void initializeRegistry() {
         sweepNanoStages(directory.toPath(), activeNanoStage);
+        worker.execute(this::identifyExistingNano);
         if (registryFile.isFile()) return;
         try { persistRegistry(entries); }
         catch (IOException failure) { error = "The ASR model registry could not be created"; }

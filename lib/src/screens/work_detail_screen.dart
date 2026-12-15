@@ -379,6 +379,7 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
         downloadedFiles: downloaded.downloadedFiles,
         fileRelativePaths: downloaded.fileRelativePaths,
       );
+      final workDirectory = (await downloads.getWorkDirectory(work.id)).path;
       if (!mounted) return;
       if (items.isEmpty) {
         SnackBarUtil.showError(context, '没有找到可听写的音轨。');
@@ -392,6 +393,8 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
         currentFolderPath: items.any((item) => item.folderPath == mainFolder)
             ? mainFolder ?? ''
             : '',
+        localDirectory: workDirectory,
+        fileTree: tree,
       );
     } catch (_) {
       if (mounted) SnackBarUtil.showError(context, '无法读取作品文件。');

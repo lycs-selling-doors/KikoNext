@@ -2,9 +2,90 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:charset/charset.dart';
 
+import 'big5_codec.dart';
+
 /// 文件编码检测和解码工具类
-/// 支持 UTF-8、UTF-16LE、UTF-16BE、GBK、Shift-JIS、Latin1 等编码
+/// 支持 UTF-8、UTF-16LE、UTF-16BE、GBK、Shift-JIS、Big5、EUC-JP、Latin1 等编码
 class EncodingUtils {
+  static const String autoEncoding = 'AUTO';
+
+  static const List<String> previewEncodings = [
+    autoEncoding,
+    'UTF-8',
+    'GBK',
+    'Shift-JIS',
+    'Big5',
+    'EUC-JP',
+    'UTF-16LE',
+    'UTF-16BE',
+    'Latin1',
+  ];
+
+  static String displayNameForEncoding(String encoding) {
+    return encoding == autoEncoding ? '自动检测' : encoding;
+  }
+
+  static String _decodeUtf16(List<int> bytes, {required bool littleEndian}) {
+    var start = 0;
+    if (bytes.length >= 2) {
+      if (littleEndian && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        start = 2;
+      } else if (!littleEndian && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        start = 2;
+      }
+    }
+    final codes = <int>[];
+    for (var i = start; i + 1 < bytes.length; i += 2) {
+      final code = littleEndian
+          ? (bytes[i] | (bytes[i + 1] << 8))
+          : ((bytes[i] << 8) | bytes[i + 1]);
+      codes.add(code);
+    }
+    return String.fromCharCodes(codes);
+  }
+
+  /// 按指定编码解码字节数组（当 encoding 为 'AUTO' 时自动检测）
+  static (String content, String encoding) decodeWithEncoding(
+    List<int> bytes,
+    String encoding, {
+    bool preferJapanese = false,
+  }) {
+    if (encoding == autoEncoding) {
+      return decodeBytes(bytes, preferJapanese: preferJapanese);
+    }
+    try {
+      switch (encoding) {
+        case 'UTF-8':
+          final payload =
+              bytes.length >= 3 &&
+                  bytes[0] == 0xEF &&
+                  bytes[1] == 0xBB &&
+                  bytes[2] == 0xBF
+              ? bytes.sublist(3)
+              : bytes;
+          return (utf8.decode(payload, allowMalformed: true), 'UTF-8');
+        case 'UTF-16LE':
+          return (_decodeUtf16(bytes, littleEndian: true), 'UTF-16LE');
+        case 'UTF-16BE':
+          return (_decodeUtf16(bytes, littleEndian: false), 'UTF-16BE');
+        case 'GBK':
+          return (gbk.decode(bytes), 'GBK');
+        case 'Shift-JIS':
+          return (shiftJis.decode(bytes), 'Shift-JIS');
+        case 'Big5':
+          return (big5.decode(bytes), 'Big5');
+        case 'EUC-JP':
+          return (eucJp.decode(bytes), 'EUC-JP');
+        case 'Latin1':
+          return (latin1.decode(bytes), 'Latin1');
+        default:
+          return decodeBytes(bytes, preferJapanese: preferJapanese);
+      }
+    } catch (_) {
+      return (utf8.decode(bytes, allowMalformed: true), 'UTF-8');
+    }
+  }
+
   /// 检测编码并解码字节数组
   /// 返回 (解码后的字符串, 检测到的编码名称)
   static (String content, String encoding) decodeBytes(
@@ -14,17 +95,7 @@ class EncodingUtils {
     // 1. 检查 UTF-16LE BOM (FF FE)
     if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
       try {
-        // UTF-16LE: 小端序，移除 BOM
-        final utf16Bytes = bytes.sublist(2);
-        final utf16Codes = <int>[];
-        for (int i = 0; i < utf16Bytes.length; i += 2) {
-          if (i + 1 < utf16Bytes.length) {
-            // 小端序：低字节在前
-            final code = utf16Bytes[i] | (utf16Bytes[i + 1] << 8);
-            utf16Codes.add(code);
-          }
-        }
-        return (String.fromCharCodes(utf16Codes), 'UTF-16LE');
+        return (_decodeUtf16(bytes, littleEndian: true), 'UTF-16LE');
       } catch (e) {
         // UTF-16LE 解码失败，继续尝试其他编码
       }
@@ -33,17 +104,7 @@ class EncodingUtils {
     // 2. 检查 UTF-16BE BOM (FE FF)
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
       try {
-        // UTF-16BE: 大端序，移除 BOM
-        final utf16Bytes = bytes.sublist(2);
-        final utf16Codes = <int>[];
-        for (int i = 0; i < utf16Bytes.length; i += 2) {
-          if (i + 1 < utf16Bytes.length) {
-            // 大端序：高字节在前
-            final code = (utf16Bytes[i] << 8) | utf16Bytes[i + 1];
-            utf16Codes.add(code);
-          }
-        }
-        return (String.fromCharCodes(utf16Codes), 'UTF-16BE');
+        return (_decodeUtf16(bytes, littleEndian: false), 'UTF-16BE');
       } catch (e) {
         // UTF-16BE 解码失败，继续尝试其他编码
       }
@@ -199,6 +260,10 @@ class EncodingUtils {
           return gbk.encode(content);
         case 'Shift-JIS':
           return shiftJis.encode(content);
+        case 'Big5':
+          return big5.encode(content);
+        case 'EUC-JP':
+          return eucJp.encode(content);
         case 'Latin1':
           return latin1.encode(content);
         case 'UTF-8':

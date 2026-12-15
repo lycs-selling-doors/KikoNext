@@ -593,6 +593,70 @@ class CacheService {
     }
   }
 
+  // 缓存文本原始字节（供预览切换编码使用）
+  static Future<void> cacheTextBytes({
+    required int workId,
+    required String hash,
+    required List<int> bytes,
+  }) async {
+    try {
+      final cacheDir = await _getCacheDirectory();
+      final safeHash = hash.replaceAll('/', '_');
+      final file = File(p.join(cacheDir.path, '${workId}_${safeHash}_text.raw'));
+      await file.writeAsBytes(bytes);
+
+      final prefs = await StorageService.getPrefs();
+      final metaKey = 'text_raw_cache_meta_${workId}_$safeHash';
+      await prefs.setInt(metaKey, DateTime.now().millisecondsSinceEpoch);
+
+      await checkAndCleanCache();
+    } catch (e) {
+      _log.captureOutput('[Cache] 缓存文本原始字节失败: $e');
+    }
+  }
+
+  // 获取缓存的文本原始字节（优先读取已下载原文件，其次读取原始字节缓存）
+  static Future<List<int>?> getCachedTextBytes({
+    required int workId,
+    required String hash,
+    String? fileName,
+  }) async {
+    try {
+      final downloadedFile = await _getDownloadedFile(workId, hash, fileName);
+      if (downloadedFile != null) {
+        final file = File(downloadedFile);
+        if (await file.exists()) {
+          _log.captureOutput('[Cache] 从已下载的文件读取原始字节: $hash');
+          return await file.readAsBytes();
+        }
+      }
+
+      final cacheDir = await _getCacheDirectory();
+      final safeHash = hash.replaceAll('/', '_');
+      final file = File(p.join(cacheDir.path, '${workId}_${safeHash}_text.raw'));
+      if (await file.exists()) {
+        final prefs = await StorageService.getPrefs();
+        final metaKey = 'text_raw_cache_meta_${workId}_$safeHash';
+        final cacheTime = prefs.getInt(metaKey);
+
+        if (cacheTime != null) {
+          final cacheDateTime = DateTime.fromMillisecondsSinceEpoch(cacheTime);
+          if (DateTime.now().difference(cacheDateTime) < fileCacheDuration) {
+            return await file.readAsBytes();
+          }
+        }
+
+        await file.delete();
+        await prefs.remove(metaKey);
+      }
+
+      return null;
+    } catch (e) {
+      _log.captureOutput('[Cache] 获取缓存文本原始字节失败: $e');
+      return null;
+    }
+  }
+
   // 缓存文本内容
   static Future<void> cacheTextContent({
     required int workId,

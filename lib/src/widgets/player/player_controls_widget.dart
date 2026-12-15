@@ -149,20 +149,35 @@ class _PlayerControlsWidgetState extends ConsumerState<PlayerControlsWidget> {
         );
       case PlayerButtonType.sleepTimer:
         final timerState = ref.watch(sleepTimerProvider);
+        final trailingLabel = !timerState.isActive
+            ? null
+            : (timerState.remainingTime != null
+                  ? timerState.formattedTime
+                  : S.of(context).smartSleepShort);
         return ListTile(
           leading: Icon(
-            timerState.isActive ? Icons.timer : Icons.timer_outlined,
+            timerState.isFadingOut
+                ? Icons.volume_down_rounded
+                : timerState.isSmartSleep
+                    ? Icons.nights_stay_rounded
+                    : timerState.isActive
+                        ? Icons.timer
+                        : Icons.timer_outlined,
             color: timerState.isActive
                 ? Theme.of(context).colorScheme.primary
                 : null,
           ),
-          title: Text(S.of(context).sleepTimer),
-          trailing: timerState.isActive && timerState.remainingTime != null
+          title: Text(
+            timerState.isSmartSleep
+                ? S.of(context).smartSleep
+                : S.of(context).sleepTimer,
+          ),
+          trailing: trailingLabel != null
               ? Text(
-                  timerState.formattedTime,
+                  trailingLabel,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                 )
               : null,
           onTap: () {

@@ -6,7 +6,7 @@ import java.nio.*;
 import java.nio.file.Files;
 import java.util.*;
 
-// Galgame step-00001000. Each recognition has its own decoder KV cache.
+// Galgame / ASMR W8, W4 and compatible local bundles. Each recognition has its own decoder KV cache.
 final class NanoTranscriber implements AutoCloseable {
     private final OrtSession mel, encoder, decoder;
     private final List<String> tokens;

@@ -78,7 +78,8 @@ class LocalAsrPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 "runHardwareSelfTest" -> runCommand(result) {
                     synchronized(asr.runtimeLock) {
                         val settings = asr.settings.get()
-                        asr.backend(settings).selfTest(settings) {}
+                        val modelId = asr.models.activeModel(settings.activeModelId()).id()
+                        asr.backend(settings).selfTest(settings) {} + ("modelId" to modelId)
                     }
                 }
                 "enqueueTranscription" -> result.success(asr.jobs.enqueue(args))

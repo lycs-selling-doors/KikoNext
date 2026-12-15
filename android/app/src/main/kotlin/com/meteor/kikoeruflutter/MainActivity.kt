@@ -18,6 +18,7 @@ class MainActivity : AudioServiceActivity() {
     private var audioHapticsBridge: AudioHapticsBridge? = null
     private var subtitleDirectoryPicker: SubtitleDirectoryPicker? = null
     private var localAsrPlugin: LocalAsrPlugin? = null
+    private var smartSleepPlugin: SmartSleepPlugin? = null
     private val screenAwakeChannelName = "com.meteor.kikoeruflutter/screen_awake"
     private val systemProxyChannelName = "com.meteor.kikoeruflutter/system_proxy"
 
@@ -42,6 +43,7 @@ class MainActivity : AudioServiceActivity() {
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
         localAsrPlugin = LocalAsrPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        smartSleepPlugin = SmartSleepPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -136,5 +138,7 @@ class MainActivity : AudioServiceActivity() {
         subtitleDirectoryPicker = null
         localAsrPlugin?.dispose()
         localAsrPlugin = null
+        smartSleepPlugin?.dispose()
+        smartSleepPlugin = null
     }
 }

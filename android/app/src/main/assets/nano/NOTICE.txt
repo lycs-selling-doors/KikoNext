@@ -1,0 +1,8 @@
+nemo128.onnx from onnx-asr 0.12.0 (https://github.com/istupakov/onnx-asr).
+See onnx-asr-LICENSE.txt.
+
+tokens.txt generated from onnx/w8/processor/tokenizer.json (also matches W4).
+https://huggingface.co/lycs-selling-doors/cohere-transcribe-2.0-nano-ja-galgame-asmr/tree/319bfd199b43726e9ee36b690869cef62d98fb19
+Base model: CohereLabs/cohere-transcribe-2.0-nano
+Training data: litagin/Galgame_Speech_ASR_16kHz
+The model card specifies GPL-3.0 with a non-commercial restriction.

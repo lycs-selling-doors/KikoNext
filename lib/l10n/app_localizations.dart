@@ -6719,6 +6719,168 @@ abstract class S {
   /// In en, this message translates to:
   /// **'List'**
   String get playlistDisplayFormatList;
+
+  /// No description provided for @smartSleep.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart sleep'**
+  String get smartSleep;
+
+  /// No description provided for @smartSleepShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart'**
+  String get smartSleepShort;
+
+  /// No description provided for @smartSleepDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Gently fades out and pauses after the phone stays still with screen off; picking it up or waking the screen resets automatically.'**
+  String get smartSleepDescription;
+
+  /// No description provided for @smartSleepStillDuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Still duration'**
+  String get smartSleepStillDuration;
+
+  /// No description provided for @smartSleepSensitivity.
+  ///
+  /// In en, this message translates to:
+  /// **'Motion sensitivity'**
+  String get smartSleepSensitivity;
+
+  /// No description provided for @smartSleepSensitivityRelaxed.
+  ///
+  /// In en, this message translates to:
+  /// **'Relaxed (bed)'**
+  String get smartSleepSensitivityRelaxed;
+
+  /// No description provided for @smartSleepSensitivityStandard.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
+  String get smartSleepSensitivityStandard;
+
+  /// No description provided for @smartSleepSensitivitySensitive.
+  ///
+  /// In en, this message translates to:
+  /// **'Sensitive (hand)'**
+  String get smartSleepSensitivitySensitive;
+
+  /// No description provided for @smartSleepFadeOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Ear-friendly fade-out'**
+  String get smartSleepFadeOut;
+
+  /// No description provided for @smartSleepFadeOutOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Instant'**
+  String get smartSleepFadeOutOff;
+
+  /// No description provided for @smartSleepSeconds.
+  ///
+  /// In en, this message translates to:
+  /// **'{sec}s'**
+  String smartSleepSeconds(int sec);
+
+  /// No description provided for @smartSleepRequireScreenOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Detect only when screen is off'**
+  String get smartSleepRequireScreenOff;
+
+  /// No description provided for @smartSleepRequireScreenOffSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically reset stillness when the screen turns on'**
+  String get smartSleepRequireScreenOffSubtitle;
+
+  /// No description provided for @smartSleepMaxDuration.
+  ///
+  /// In en, this message translates to:
+  /// **'Safety max duration'**
+  String get smartSleepMaxDuration;
+
+  /// No description provided for @smartSleepMaxDurationOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get smartSleepMaxDurationOff;
+
+  /// No description provided for @smartSleepStopLiveSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop live translation on sleep'**
+  String get smartSleepStopLiveSubtitle;
+
+  /// No description provided for @smartSleepStopLiveSubtitleSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Avoid overnight NPU usage or translation API calls'**
+  String get smartSleepStopLiveSubtitleSubtitle;
+
+  /// No description provided for @smartSleepStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable smart sleep'**
+  String get smartSleepStart;
+
+  /// No description provided for @smartSleepCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel smart sleep'**
+  String get smartSleepCancel;
+
+  /// No description provided for @smartSleepWaitingScreenOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for screen off'**
+  String get smartSleepWaitingScreenOff;
+
+  /// No description provided for @smartSleepDetectingStillness.
+  ///
+  /// In en, this message translates to:
+  /// **'Monitoring stillness'**
+  String get smartSleepDetectingStillness;
+
+  /// No description provided for @smartSleepFadingOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Fading out to pause'**
+  String get smartSleepFadingOut;
+
+  /// No description provided for @smartSleepStillProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Still {elapsed} / {target}'**
+  String smartSleepStillProgress(String elapsed, String target);
+
+  /// No description provided for @smartSleepImAwake.
+  ///
+  /// In en, this message translates to:
+  /// **'I\'m awake (restore volume)'**
+  String get smartSleepImAwake;
+
+  /// No description provided for @smartSleepResetStillness.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset timer'**
+  String get smartSleepResetStillness;
+
+  /// No description provided for @smartSleepUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart sleep requires an Android device with an accelerometer.'**
+  String get smartSleepUnsupported;
+
+  /// No description provided for @smartSleepStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to enable smart sleep sensor monitoring.'**
+  String get smartSleepStartFailed;
 }
 
 class _SDelegate extends LocalizationsDelegate<S> {

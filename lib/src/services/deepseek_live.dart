@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'script_attachment.dart';
+
 enum LiveEffort {
   none('关闭'),
   low('低'),
@@ -30,6 +32,7 @@ class DeepSeekLive {
   final String model;
   final String _key;
   LiveEffort effort = LiveEffort.none;
+  ScriptAttachment? script;
   final _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   static const prompt =
       '你是日语听写编辑和简中字幕译者。先通读整批，参考前文和可能匹配的台本，核对同音错词、漏字、分词、称呼、人名、数字和语气。'
@@ -40,44 +43,90 @@ class DeepSeekLive {
 
   void close() => _client.close(force: true);
 
-  Map<String, Object> request(Map<int, String> cues, List<String> context) => {
-    'model': model,
-    'stream': true,
-    'response_format': {'type': 'json_object'},
-    'thinking': {'type': effort == LiveEffort.none ? 'disabled' : 'enabled'},
-    'reasoning_effort': effort.name,
-    'max_tokens': effort == LiveEffort.none ? 4096 : 16384,
-    'messages': [
-      {'role': 'system', 'content': prompt},
-      {
-        'role': 'user',
-        'content': jsonEncode({
-          'context': context,
-          'cues': [
-            for (final e in cues.entries) {'id': e.key, 'asr': e.value},
-          ],
-        }),
-      },
-    ],
-  };
+  Map<String, Object> request(
+    Map<int, String> cues,
+    List<String> context, {
+    bool allowBinaryAttachment = true,
+  }) {
+    final attachment = script;
+    final systemPrompt =
+        attachment != null &&
+            (!attachment.hasBinaryBytes || !allowBinaryAttachment) &&
+            attachment.hasText
+        ? '$prompt\n参考台本原文件（${attachment.fileName}，仅作校对与翻译参考，请勿输出台本原文）：\n${attachment.textContent}'
+        : prompt;
+    final payloadText = jsonEncode({
+      'context': context,
+      'cues': [
+        for (final e in cues.entries) {'id': e.key, 'asr': e.value},
+      ],
+    });
+    final Object userContent =
+        attachment != null && allowBinaryAttachment && attachment.hasBinaryBytes
+        ? [
+            if (attachment.mimeType.startsWith('image/'))
+              {
+                'type': 'image_url',
+                'image_url': {'url': attachment.dataUri},
+              }
+            else
+              {
+                'type': 'file',
+                'file': {
+                  'filename': attachment.fileName,
+                  'file_data': attachment.dataUri,
+                },
+              },
+            {'type': 'text', 'text': payloadText},
+          ]
+        : payloadText;
+    return {
+      'model': model,
+      'stream': true,
+      'response_format': {'type': 'json_object'},
+      'thinking': {'type': effort == LiveEffort.none ? 'disabled' : 'enabled'},
+      'reasoning_effort': effort.name,
+      'max_tokens': effort == LiveEffort.none ? 4096 : 16384,
+      'messages': [
+        {'role': 'system', 'content': systemPrompt},
+        {'role': 'user', 'content': userContent},
+      ],
+    };
+  }
 
   Stream<(int, VerifiedCue)> translate(
     Map<int, String> cues, {
     List<String> context = const [],
   }) async* {
     if (cues.isEmpty) return;
-    final req = await _client.postUrl(endpoint);
-    req.followRedirects = false;
-    req.headers.set('Authorization', 'Bearer $_key');
-    req.headers.contentType = ContentType.json;
-    req.add(utf8.encode(jsonEncode(request(cues, context))));
-    final response = await req.close().timeout(
-      const Duration(seconds: 30),
-      onTimeout: () {
-        req.abort();
-        throw TimeoutException('DeepSeek');
-      },
-    );
+    Future<HttpClientResponse> sendRequest({required bool allowBinary}) async {
+      final req = await _client.postUrl(endpoint);
+      req.followRedirects = false;
+      req.headers.set('Authorization', 'Bearer $_key');
+      req.headers.contentType = ContentType.json;
+      req.add(
+        utf8.encode(
+          jsonEncode(
+            request(cues, context, allowBinaryAttachment: allowBinary),
+          ),
+        ),
+      );
+      return req.close().timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {
+          req.abort();
+          throw TimeoutException('DeepSeek');
+        },
+      );
+    }
+
+    var response = await sendRequest(allowBinary: true);
+    if (response.statusCode == 400 &&
+        script?.hasBinaryBytes == true &&
+        script?.hasText == true) {
+      await response.timeout(const Duration(seconds: 5)).drain<void>();
+      response = await sendRequest(allowBinary: false);
+    }
     if (response.statusCode != 200) {
       await response.timeout(const Duration(seconds: 5)).drain<void>();
       throw HttpException('DeepSeek HTTP ${response.statusCode}');

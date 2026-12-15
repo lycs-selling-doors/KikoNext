@@ -98,7 +98,7 @@ public final class LocalAsrService extends Service {
         long updated = created;
         long lastProgress;
         String stage = "queued";
-        String backend, lrc, vtt, error;
+        String backend, modelId, modelName, lrc, vtt, error;
         Double latest, average;
         double rtfSum, progress;
         int completed, total, attemptsMeasured;
@@ -126,6 +126,8 @@ public final class LocalAsrService extends Service {
             map.put("latestRtf", latest);
             map.put("avgRtf", average);
             map.put("backend", backend);
+            map.put("modelId", modelId);
+            map.put("modelName", modelName);
             map.put("lrcPath", lrc);
             map.put("vttPath", vtt);
             map.put("error", error);
@@ -388,9 +390,12 @@ public final class LocalAsrService extends Service {
             Log.i("LocalAsr", message);
         }
 
-        synchronized void backend(Job job, Runnable check, String backend) {
+        synchronized void backend(Job job, Runnable check, String backend, String selectedId) {
             check.run();
-            if (!backend.equals(job.backend)) {
+            if (!backend.equals(job.backend) || !selectedId.equals(job.modelId)) {
+                var model = asr.models.activeModel(selectedId);
+                job.modelId = model.id();
+                job.modelName = asr.models.displayName(model);
                 job.backend = backend;
                 publish(job, true);
             }
@@ -676,7 +681,7 @@ public final class LocalAsrService extends Service {
             synchronized (asr.runtimeLock) {
                 check.run();
                 var configuration = asr.settings.get();
-                asr.jobs.backend(job, check, asr.backend(configuration).ensureLoaded(configuration, check));
+                asr.jobs.backend(job, check, asr.backend(configuration).ensureLoaded(configuration, check), configuration.activeModelId());
             }
             asr.jobs.stage(job, check, "transcribing", .4,
                     "Transcribing " + (job.total - job.completed) + " of " + job.total + " clips");
@@ -769,7 +774,7 @@ public final class LocalAsrService extends Service {
             AsrInferenceBackend.Recognition result;
             try {
                 result = inference.transcribe(pcm, configuration, check, job.call,
-                        backend -> asr.jobs.backend(job, check, backend));
+                        backend -> asr.jobs.backend(job, check, backend, configuration.activeModelId()));
             } catch (IOException failure) {
                 check.run();
                 if (job.reloadedClip || !(inference instanceof LlamaAsrEngine llama)

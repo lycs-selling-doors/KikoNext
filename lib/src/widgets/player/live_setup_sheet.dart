@@ -1,15 +1,13 @@
-import 'dart:io';
-import 'package:file_picker/file_picker.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import '../../services/script_reference.dart';
 import '../../services/deepseek_live.dart';
-import '../../utils/encoding_utils.dart';
+import '../../services/script_attachment.dart';
 import '../../utils/kiko_next_palette.dart';
+import '../script_picker_section.dart';
 
 typedef LiveSetup = ({
   String key,
-  ScriptReference? script,
+  ScriptAttachment? script,
   int batch,
   int preload,
   LiveEffort effort,
@@ -22,10 +20,16 @@ class LiveSetupSheet extends StatefulWidget {
     this.serviceHost,
     required this.model,
     this.initialEffort = LiveEffort.none,
+    this.workId,
+    this.localDirectory,
+    this.fileTree,
   });
   final String? savedKey, serviceHost;
   final String model;
   final LiveEffort initialEffort;
+  final int? workId;
+  final String? localDirectory;
+  final List<dynamic>? fileTree;
 
   @override
   State<LiveSetupSheet> createState() => _LiveSetupSheetState();
@@ -34,44 +38,15 @@ class LiveSetupSheet extends StatefulWidget {
 class _LiveSetupSheetState extends State<LiveSetupSheet> {
   late LiveEffort _effort = widget.initialEffort;
   final _key = TextEditingController();
-  final _script = TextEditingController();
+  ScriptAttachment? _script;
   late bool _translate = widget.savedKey != null;
-  bool _loading = false;
   String? _error;
   int _batch = 6, _preload = 30;
 
   @override
   void dispose() {
     _key.dispose();
-    _script.dispose();
     super.dispose();
-  }
-
-  Future<void> _pick() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final files = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        withData: true,
-        allowedExtensions: ['txt', 'srt', 'vtt', 'lrc'],
-      );
-      if (files == null || !mounted) return;
-      final file = files.files.single;
-      if (file.size > 512 * 1024) {
-        throw const FormatException();
-      }
-      final bytes = file.bytes ?? await File(file.path!).readAsBytes();
-      final text = EncodingUtils.decodeBytes(bytes, preferJapanese: true).$1;
-      if (text.length > 100000) throw const FormatException();
-      if (mounted) setState(() => _script.text = text);
-    } catch (_) {
-      if (mounted) setState(() => _error = '请使用 10 万字以内的文本，也可以直接粘贴节选。');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   void _start() {
@@ -80,17 +55,9 @@ class _LiveSetupSheetState extends State<LiveSetupSheet> {
       setState(() => _error = '请输入 DeepSeek 密钥，或关闭翻译只用本地听写。');
       return;
     }
-    ScriptReference? script;
-    if (_translate && _script.text.trim().isNotEmpty) {
-      script = ScriptReference(_script.text);
-      if (script.length == 0) {
-        setState(() => _error = '没有找到可匹配的台词，请按句分行。');
-        return;
-      }
-    }
     Navigator.pop<LiveSetup>(context, (
       key: key,
-      script: script,
+      script: _translate ? _script : null,
       batch: _batch,
       preload: _preload,
       effort: _effort,
@@ -188,43 +155,14 @@ class _LiveSetupSheetState extends State<LiveSetupSheet> {
                     helperText: '仅本次使用。长期使用可在大模型设置中保存。',
                   ),
                 ),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                leading: Icon(Icons.menu_book_outlined, color: p.accent),
-                title: const Text('参考台本'),
-                subtitle: Text(
-                  _script.text.trim().isEmpty
-                      ? '选填 · 导入特典或粘贴台词'
-                      : '已附加 · 仅本曲有效',
-                ),
-                children: [
-                  TextField(
-                    controller: _script,
-                    maxLines: 4,
-                    maxLength: 100000,
-                    onChanged: (_) => setState(() => _error = null),
-                    decoration: const InputDecoration(
-                      hintText: '在这里粘贴日文台本，建议每句一行',
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      TextButton.icon(
-                        onPressed: _loading ? null : _pick,
-                        icon: const Icon(Icons.upload_file),
-                        label: const Text('选择文本文件'),
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => setState(() {
-                          _script.clear();
-                          _error = null;
-                        }),
-                        child: const Text('清空'),
-                      ),
-                    ],
-                  ),
-                ],
+              ScriptPickerSection(
+                workId: widget.workId,
+                localDirectory: widget.localDirectory,
+                fileTree: widget.fileTree,
+                onChanged: (script) => setState(() {
+                  _script = script;
+                  _error = null;
+                }),
               ),
             ],
             ExpansionTile(
@@ -280,14 +218,14 @@ class _LiveSetupSheetState extends State<LiveSetupSheet> {
             const SizedBox(height: 10),
             Text(
               _translate
-                  ? '仅将听写文本、相邻上文和匹配到的台本片段发给 ${widget.serviceHost ?? "DeepSeek"}，按用量计费。音频留在本机。'
+                  ? '仅将听写文本、相邻上文与所选台本发给 ${widget.serviceHost ?? "DeepSeek"}，按用量计费。音频留在本机。'
                   : '在手机上听写，字幕保留在这首音轨下。',
               style: TextStyle(fontSize: 13, height: 1.5, color: p.muted),
             ),
             if (_error != null) Text(_error!, style: TextStyle(color: p.red)),
             const SizedBox(height: 14),
             FilledButton(
-              onPressed: _loading ? null : _start,
+              onPressed: _start,
               style: FilledButton.styleFrom(
                 minimumSize: const Size.fromHeight(50),
               ),

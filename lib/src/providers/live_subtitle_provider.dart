@@ -11,6 +11,7 @@ import '../models/local_asr_models.dart';
 import '../services/cache_service.dart';
 import '../services/deepseek_live.dart';
 import '../services/live_archive.dart';
+import '../services/script_attachment.dart';
 import '../services/script_reference.dart';
 import '../services/local_asr_service.dart';
 import '../utils/local_file_url.dart';
@@ -171,6 +172,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
   String? _key;
   String? _failure;
   ScriptReference? _script;
+  ScriptAttachment? _scriptAttachment;
   int _batchSize = 6, _preloadSeconds = 30;
   bool _started = false;
 
@@ -182,6 +184,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     AudioTrack track,
     String key, {
     ScriptReference? script,
+    ScriptAttachment? scriptAttachment,
     LiveTranslationConfig? config,
     LiveEffort effort = LiveEffort.none,
     int batchSize = 6,
@@ -192,6 +195,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     _config = config?.key == key ? config : null;
     _effort = effort;
     _script = script;
+    _scriptAttachment = scriptAttachment;
     _batchSize = batchSize.clamp(1, 8);
     _preloadSeconds = preloadSeconds.clamp(10, 30);
     _pos = ref.read(positionProvider).valueOrNull?.inMilliseconds ?? 0;
@@ -256,6 +260,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
           ? createClient(_key!)
           : DeepSeekLive(_key!, endpoint: config.endpoint, model: config.model);
       _client!.effort = _effort;
+      _client!.script = _scriptAttachment;
     }
     _started = true;
     _from = _cursor = ms < 0 ? 0 : ms;
@@ -479,6 +484,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     _config = null;
     if (_key != '') _key = null;
     _script = null;
+    _scriptAttachment = null;
     _release();
     _render();
     _clearWork();
@@ -527,6 +533,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     _key = null;
     _config = null;
     _script = null;
+    _scriptAttachment = null;
     _failure = null;
     _events?.cancel();
     _events = null;

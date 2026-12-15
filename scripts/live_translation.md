@@ -22,14 +22,18 @@
 
 模型由应用进程持有，默认空闲 5 分钟后释放。实际状态可在「本地听写 → 更多选项 → 运行日志」核对，查看「模型」组件的加载、关闭和空闲超时记录。系统直接结束应用进程时可能没有关闭记录。切换模型、改变运行参数或触发异常恢复也可能重新加载。
 
-## 导入自训练 Transcribe 2 Nano
+## Transcribe 2 Nano 日语 Galgame / ASMR 微调版
 
-当前接口面向 Galgame step-00001000 对应的 ONNX 导出。准备包含 `encoder.onnx`、`decoder.onnx` 和 `processor/tokenizer.json` 的目录，另取与实测一致的 NeMo 128 维预处理图。两张模型图需内含权重，不能依赖旁边的 external data 文件。打包命令使用 Python 标准库，不联网。
+首次引导可下载 W8。升级后保留已有选择。在「听写 → 模型与引擎」选择「Transcribe 2 Nano · 日语 Galgame / ASMR 微调版 · W8」（623 MiB），或在「更多模型与自定义导入」选择 W4（432 MiB）。点「下载并校验」后，本地听写和播放器随译共用当前选中的模型。推理使用 ONNX Runtime CPU。微调模型按作者说明仅限非商用。
+
+「下载源与镜像」可选 Hugging Face、HF Mirror 或自定义目录。两个图均固定到[发布版本](https://huggingface.co/lycs-selling-doors/cohere-transcribe-2.0-nano-ja-galgame-asmr/tree/319bfd199b43726e9ee36b690869cef62d98fb19/onnx)，镜像同步后可用。自定义目录需直接包含对应精度的 encoder.onnx 和 decoder.onnx。下载支持断点续传，校验长度与 SHA-256。APK 只附带两种精度共用的词表和 NeMo 128 维前端。更换发布版本时同时核对图哈希、词表、日语提示 ID、停止 ID 3，以及四层 KV 缓存形状。
+
+### 可选离线导入
+
+从发布目录生成本地 ZIP，输入目录应包含两个完整 ONNX 文件和 processor/tokenizer.json。脚本只使用 Python 标准库。
 
 ```powershell
-python scripts/asr_compare/package_nano.py ./step-00001000 ./nemo128.onnx ./nano-galgame.zip
+python scripts/asr_compare/package_nano.py ./hf_release_staging/onnx/w8 ./android/app/src/main/assets/nano/nemo128.onnx ./nano-galgame.zip
 ```
 
-在「模型与引擎」选择 Transcribe 2 Nano，点「导入 Nano 模型包」。应用按固定文件名检查包，并用一秒静音试运行。成功后普通听写与随听随译共用当前模型。导入只检查格式和能否运行，不能证明识别质量。第一次安装只使用信任的模型包。更换权重前需要移除旧版。
-
-后续导出需保持日语提示 ID、16384 词表、停止 ID 3 和四层解码缓存结构兼容。发布前用同一批音频对比桌面和手机的识别文本，尤其检查人名、气音、日语长音和跨窗台词。未内置模型权重或下载地址。
+在「更多模型与自定义导入」选择「Transcribe 2 Nano · 本地导入」，点「导入 Nano 模型包」。该入口与 W8、W4 下载目录独立，也可继续使用旧的兼容包。导入会检查文件并用一秒静音试运行。应用会核对编码器、解码器、词表和前端文件的 SHA-256，匹配后显示微调版名称、W8 或 W4 及本地导入标记。其他兼容模型保留通用名称。请只导入可信的模型包。

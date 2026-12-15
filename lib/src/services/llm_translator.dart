@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/llm_api_protocol.dart';
 import '../providers/settings_provider.dart';
 import 'log_service.dart';
+import 'script_attachment.dart';
 import 'translation_service.dart';
 
 class LLMTranslator {
@@ -144,34 +145,70 @@ class LLMTranslator {
     required LLMThinkingEffort thinkingEffort,
     Options? options,
     int? maxTokens,
+    List<ScriptAttachment> attachments = const [],
   }) async {
     final requestOptions = (options ?? Options()).copyWith(
       headers: {...?options?.headers, ...headers},
     );
 
-    Future<Response<dynamic>> post(LLMThinkingEffort effort) {
+    Future<Response<dynamic>> post(
+      LLMThinkingEffort effort, {
+      required String effectivePrompt,
+      required List<ScriptAttachment> effectiveAttachments,
+    }) {
       return dio.post(
         endpoint,
         options: requestOptions,
         data: buildRequestData(
           protocol: protocol,
           model: model,
-          prompt: prompt,
+          prompt: effectivePrompt,
           text: text,
           thinkingEffort: effort,
           maxTokens: maxTokens,
+          attachments: effectiveAttachments,
         ),
       );
     }
 
-    try {
-      return await post(thinkingEffort);
-    } on DioException catch (error) {
-      if (error.response?.statusCode != 400 ||
-          thinkingEffort == LLMThinkingEffort.auto) {
-        rethrow;
+    Future<Response<dynamic>> postWithEffort(
+      String effectivePrompt,
+      List<ScriptAttachment> effectiveAttachments,
+    ) async {
+      try {
+        return await post(
+          thinkingEffort,
+          effectivePrompt: effectivePrompt,
+          effectiveAttachments: effectiveAttachments,
+        );
+      } on DioException catch (error) {
+        if (error.response?.statusCode != 400 ||
+            thinkingEffort == LLMThinkingEffort.auto) {
+          rethrow;
+        }
+        return post(
+          LLMThinkingEffort.auto,
+          effectivePrompt: effectivePrompt,
+          effectiveAttachments: effectiveAttachments,
+        );
       }
-      return post(LLMThinkingEffort.auto);
+    }
+
+    try {
+      return await postWithEffort(prompt, attachments);
+    } on DioException catch (error) {
+      final binary = attachments.where((a) => a.hasBinaryBytes).toList();
+      if (error.response?.statusCode == 400 &&
+          binary.isNotEmpty &&
+          binary.every((a) => a.hasText)) {
+        final fallbackPrompt = [
+          prompt,
+          for (final a in binary)
+            '参考台本原文件（${a.fileName}，仅作校对与翻译参考，请勿输出台本原文）：\n${a.textContent}',
+        ].join('\n\n');
+        return postWithEffort(fallbackPrompt, const []);
+      }
+      rethrow;
     }
   }
 
@@ -182,6 +219,7 @@ class LLMTranslator {
     required String text,
     LLMThinkingEffort thinkingEffort = LLMThinkingEffort.auto,
     int? maxTokens,
+    List<ScriptAttachment> attachments = const [],
   }) {
     final budget = switch (thinkingEffort) {
       LLMThinkingEffort.low => 1024,
@@ -189,27 +227,91 @@ class LLMTranslator {
       LLMThinkingEffort.high => 10000,
       LLMThinkingEffort.auto || LLMThinkingEffort.none => null,
     };
+    final binary = attachments.where((a) => a.hasBinaryBytes).toList();
     switch (protocol) {
       case LLMApiProtocol.chatCompletions:
+        final Object userContent = binary.isEmpty
+            ? text
+            : [
+                for (final a in binary)
+                  if (a.mimeType.startsWith('image/'))
+                    {
+                      'type': 'image_url',
+                      'image_url': {'url': a.dataUri},
+                    }
+                  else
+                    {
+                      'type': 'file',
+                      'file': {
+                        'filename': a.fileName,
+                        'file_data': a.dataUri,
+                      },
+                    },
+                {'type': 'text', 'text': text},
+              ];
         return {
           'model': model,
           'messages': [
             {'role': 'system', 'content': prompt},
-            {'role': 'user', 'content': text},
+            {'role': 'user', 'content': userContent},
           ],
           if (budget == null) 'temperature': 0.3,
           if (thinkingEffort != LLMThinkingEffort.auto)
             'reasoning_effort': thinkingEffort.preferenceValue,
         };
       case LLMApiProtocol.responses:
+        final Object input = binary.isEmpty
+            ? text
+            : [
+                {
+                  'role': 'user',
+                  'content': [
+                    for (final a in binary)
+                      if (a.mimeType.startsWith('image/'))
+                        {'type': 'input_image', 'image_url': a.dataUri}
+                      else
+                        {
+                          'type': 'input_file',
+                          'filename': a.fileName,
+                          'file_data': a.dataUri,
+                        },
+                    {'type': 'input_text', 'text': text},
+                  ],
+                },
+              ];
         return {
           'model': model,
           'instructions': prompt,
-          'input': text,
+          'input': input,
           if (thinkingEffort != LLMThinkingEffort.auto)
             'reasoning': {'effort': thinkingEffort.preferenceValue},
         };
       case LLMApiProtocol.anthropic:
+        final Object userContent = binary.isEmpty
+            ? text
+            : [
+                for (final a in binary)
+                  if (a.mimeType.startsWith('image/'))
+                    {
+                      'type': 'image',
+                      'source': {
+                        'type': 'base64',
+                        'media_type': a.mimeType,
+                        'data': a.base64Data,
+                      },
+                    }
+                  else
+                    {
+                      'type': 'document',
+                      'source': {
+                        'type': 'base64',
+                        'media_type': a.mimeType,
+                        'data': a.base64Data,
+                      },
+                      'title': a.fileName,
+                    },
+                {'type': 'text', 'text': text},
+              ];
         return {
           'model': model,
           'max_tokens': budget == null
@@ -217,7 +319,7 @@ class LLMTranslator {
               : max(maxTokens ?? 8192, budget + 4096),
           'system': prompt,
           'messages': [
-            {'role': 'user', 'content': text},
+            {'role': 'user', 'content': userContent},
           ],
           if (budget == null) 'temperature': 0.3,
           if (budget != null)

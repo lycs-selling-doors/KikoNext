@@ -1,17 +1,25 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../providers/audio_provider.dart';
-import '../responsive_dialog.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../models/smart_sleep_settings.dart';
+import '../../providers/audio_provider.dart';
+import '../../providers/settings_provider.dart';
 
-/// 定时器对话框
+/// 定时关闭与智能入睡底部面板（替代旧版弹窗，与播放器其余工具面板保持一致）
 class SleepTimerDialog extends ConsumerStatefulWidget {
   const SleepTimerDialog({super.key});
 
   static void show(BuildContext context) {
-    showDialog(
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (context) => const SleepTimerDialog(),
     );
   }
@@ -21,192 +29,623 @@ class SleepTimerDialog extends ConsumerStatefulWidget {
 }
 
 class _SleepTimerDialogState extends ConsumerState<SleepTimerDialog> {
-  bool _isTimeMode = false; // false: 时长模式, true: 指定时间模式
+  SleepTimerMode _mode = SleepTimerMode.duration;
   bool _finishCurrentTrack = false;
   TimeOfDay _selectedTime = TimeOfDay.now();
+  bool _startingSmartSleep = false;
 
   @override
   Widget build(BuildContext context) {
     final timerState = ref.watch(sleepTimerProvider);
+    final smartSettings = ref.watch(smartSleepSettingsProvider);
+    final smartSupported = ref.watch(smartSleepSupportedProvider);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.84;
 
-    return ResponsiveAlertDialog(
-      title: Text(S.of(context).sleepTimerTitle),
-      content: SingleChildScrollView(
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (timerState.isActive) ...[
-              // 当前定时器状态
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    timerState.isSmartSleep
+                        ? S.of(context).smartSleep
+                        : S.of(context).sleepTimerTitle,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-                child: Column(
-                  children: [
-                    Icon(
-                      timerState.waitingForTrackEnd
-                          ? Icons.hourglass_bottom
-                          : Icons.timer,
-                      size: 48,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      timerState.waitingForTrackEnd
-                          ? S.of(context).aboutToStop
-                          : S.of(context).remainingTime,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onPrimaryContainer,
-                          ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      timerState.formattedTime,
-                      style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.onPrimaryContainer,
-                        fontSize: timerState.waitingForTrackEnd ? 32 : null,
-                        fontFeatures: const [
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
-                    ),
-                    if (timerState.finishCurrentTrack &&
-                        !timerState.waitingForTrackEnd) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .surface
-                              .withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.queue_music,
-                              size: 14,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onPrimaryContainer,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              S.of(context).finishCurrentTrack,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
-                                  ?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onPrimaryContainer,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
+                IconButton(
+                  tooltip: S.of(context).close,
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
                 ),
-              ),
-              const SizedBox(height: 16),
-              // 快捷调整按钮
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  _buildAdjustButton(
-                    context,
-                    ref,
-                    icon: Icons.add,
-                    label: '+${S.of(context).nMinutes(5)}',
-                    onTap: () {
-                      ref
-                          .read(sleepTimerProvider.notifier)
-                          .addTime(const Duration(minutes: 5));
-                    },
-                  ),
-                  _buildAdjustButton(
-                    context,
-                    ref,
-                    icon: Icons.add,
-                    label: '+${S.of(context).nMinutes(10)}',
-                    onTap: () {
-                      ref
-                          .read(sleepTimerProvider.notifier)
-                          .addTime(const Duration(minutes: 10));
-                    },
-                  ),
-                  _buildAdjustButton(
-                    context,
-                    ref,
-                    icon: Icons.cancel_outlined,
-                    label: S.of(context).cancelTimer,
-                    color: Theme.of(context).colorScheme.error,
-                    onTap: () {
-                      ref.read(sleepTimerProvider.notifier).cancelTimer();
-                    },
-                  ),
-                ],
-              ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (timerState.isActive && timerState.isSmartSleep) ...[
+              _buildSmartSleepActiveSection(context, timerState),
+            ] else if (timerState.isActive) ...[
+              _buildCountdownActiveSection(context, timerState),
             ] else ...[
-              // 设置新定时器
-              // 模式切换
-              SegmentedButton<bool>(
+              SegmentedButton<SleepTimerMode>(
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                  ),
+                  textStyle: WidgetStatePropertyAll(
+                    Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
                 segments: [
                   ButtonSegment(
-                    value: false,
-                    icon: const Icon(Icons.timer_outlined),
-                    label: Text(S.of(context).duration),
+                    value: SleepTimerMode.duration,
+                    label: Text(
+                      S.of(context).duration,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   ButtonSegment(
-                    value: true,
-                    icon: const Icon(Icons.schedule),
-                    label: Text(S.of(context).specifyTime),
+                    value: SleepTimerMode.until,
+                    label: Text(
+                      S.of(context).specifyTime,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ButtonSegment(
+                    value: SleepTimerMode.smartSleep,
+                    label: Text(
+                      S.of(context).smartSleep,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
-                selected: {_isTimeMode},
-                onSelectionChanged: (Set<bool> selected) {
+                selected: {_mode},
+                onSelectionChanged: (Set<SleepTimerMode> selected) {
                   setState(() {
-                    _isTimeMode = selected.first;
+                    _mode = selected.first;
                   });
                 },
               ),
               const SizedBox(height: 20),
-              // 根据模式显示不同的UI
-              if (_isTimeMode) ...[
+              if (_mode == SleepTimerMode.until) ...[
                 _buildTimePickerSection(context, ref),
+              ] else if (_mode == SleepTimerMode.smartSleep) ...[
+                _buildSmartSleepConfigSection(
+                  context,
+                  smartSettings,
+                  smartSupported.valueOrNull ?? true,
+                ),
               ] else ...[
                 Text(
                   S.of(context).selectTimerDuration,
                   style: Theme.of(context).textTheme.titleMedium,
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
                 _buildTimeGrid(context, ref),
-                _buildWaitingForTrackEndSection(context, ref),
+                const SizedBox(height: 8),
+                Center(child: _buildWaitingForTrackEndSection(context, ref)),
               ],
             ],
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(S.of(context).close),
+    );
+  }
+
+  Widget _buildCountdownActiveSection(
+    BuildContext context,
+    SleepTimerState timerState,
+  ) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                timerState.waitingForTrackEnd
+                    ? Icons.hourglass_bottom
+                    : Icons.timer,
+                size: 44,
+                color: Theme.of(context).colorScheme.onPrimaryContainer,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                timerState.waitingForTrackEnd
+                    ? S.of(context).aboutToStop
+                    : S.of(context).remainingTime,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                timerState.formattedTime,
+                style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: Theme.of(context).colorScheme.onPrimaryContainer,
+                  fontSize: timerState.waitingForTrackEnd ? 32 : null,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (timerState.finishCurrentTrack &&
+                  !timerState.waitingForTrackEnd) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.surface.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.queue_music,
+                        size: 14,
+                        color: Theme.of(context).colorScheme.onPrimaryContainer,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        S.of(context).finishCurrentTrack,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            _buildAdjustButton(
+              context,
+              ref,
+              icon: Icons.add,
+              label: '+${S.of(context).nMinutes(5)}',
+              onTap: () {
+                ref
+                    .read(sleepTimerProvider.notifier)
+                    .addTime(const Duration(minutes: 5));
+              },
+            ),
+            _buildAdjustButton(
+              context,
+              ref,
+              icon: Icons.add,
+              label: '+${S.of(context).nMinutes(10)}',
+              onTap: () {
+                ref
+                    .read(sleepTimerProvider.notifier)
+                    .addTime(const Duration(minutes: 10));
+              },
+            ),
+            _buildAdjustButton(
+              context,
+              ref,
+              icon: Icons.cancel_outlined,
+              label: S.of(context).cancelTimer,
+              color: Theme.of(context).colorScheme.error,
+              onTap: () {
+                ref.read(sleepTimerProvider.notifier).cancelTimer();
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
         ),
       ],
     );
+  }
+
+  Widget _buildSmartSleepActiveSection(
+    BuildContext context,
+    SleepTimerState timerState,
+  ) {
+    final s = S.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final settings = timerState.smartSleepSettings;
+    final phase = timerState.smartSleepPhase;
+
+    final (IconData icon, String headline) = switch (phase) {
+      SmartSleepPhase.fadingOut => (
+        Icons.volume_down_rounded,
+        s.smartSleepFadingOut,
+      ),
+      SmartSleepPhase.detectingStillness => (
+        Icons.bedtime,
+        s.smartSleepDetectingStillness,
+      ),
+      SmartSleepPhase.waitingScreenOff || SmartSleepPhase.idle => (
+        Icons.nights_stay_rounded,
+        s.smartSleepWaitingScreenOff,
+      ),
+    };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: cs.primaryContainer,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, size: 42, color: cs.onPrimaryContainer),
+              const SizedBox(height: 10),
+              Text(
+                headline,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: cs.onPrimaryContainer,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              if (phase == SmartSleepPhase.fadingOut &&
+                  timerState.fadeRemaining != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  s.smartSleepSeconds(timerState.fadeRemaining!.inSeconds),
+                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: cs.onPrimaryContainer,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ] else if (phase == SmartSleepPhase.detectingStillness) ...[
+                const SizedBox(height: 10),
+                Text(
+                  s.smartSleepStillProgress(
+                    timerState.formattedStillElapsed,
+                    timerState.formattedStillTarget,
+                  ),
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: cs.onPrimaryContainer,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: timerState.stillnessProgress,
+                    minHeight: 6,
+                    backgroundColor: cs.onPrimaryContainer.withValues(
+                      alpha: 0.16,
+                    ),
+                    color: cs.onPrimaryContainer,
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${s.smartSleepStillDuration}: ${s.nMinutes(settings.stillMinutes)}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: cs.onPrimaryContainer.withValues(alpha: 0.85),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  _buildStatusBadge(
+                    context,
+                    _sensitivityLabel(s, settings.sensitivity),
+                  ),
+                  _buildStatusBadge(
+                    context,
+                    settings.fadeOutSeconds > 0
+                        ? '${s.smartSleepFadeOut} ${s.smartSleepSeconds(settings.fadeOutSeconds)}'
+                        : s.smartSleepFadeOutOff,
+                  ),
+                  if (settings.maxDurationMinutes > 0)
+                    _buildStatusBadge(
+                      context,
+                      '${s.smartSleepMaxDuration} ${s.nHours(settings.maxDurationMinutes ~/ 60)}',
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          s.smartSleepSensitivity,
+          style: Theme.of(
+            context,
+          ).textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: SmartSleepSensitivity.values.map((tier) {
+            return ChoiceChip(
+              label: Text(_sensitivityLabel(s, tier)),
+              selected: settings.sensitivity == tier,
+              onSelected: (_) {
+                final updated = settings.copyWith(sensitivity: tier);
+                ref.read(smartSleepSettingsProvider.notifier).update(updated);
+                ref
+                    .read(sleepTimerProvider.notifier)
+                    .updateSmartSleepSettings(updated);
+              },
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            if (phase == SmartSleepPhase.fadingOut)
+              FilledButton.icon(
+                onPressed: () {
+                  ref.read(sleepTimerProvider.notifier).notifyUserInteraction();
+                  Navigator.of(context).pop();
+                },
+                icon: const Icon(Icons.volume_up_rounded, size: 18),
+                label: Text(s.smartSleepImAwake),
+              )
+            else
+              _buildAdjustButton(
+                context,
+                ref,
+                icon: Icons.refresh_rounded,
+                label: s.smartSleepResetStillness,
+                onTap: () {
+                  ref.read(sleepTimerProvider.notifier).notifyUserInteraction();
+                },
+              ),
+            _buildAdjustButton(
+              context,
+              ref,
+              icon: Icons.cancel_outlined,
+              label: s.smartSleepCancel,
+              color: cs.error,
+              onTap: () {
+                ref.read(sleepTimerProvider.notifier).cancelTimer();
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatusBadge(BuildContext context, String text) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: cs.surface.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(color: cs.onPrimaryContainer),
+      ),
+    );
+  }
+
+  Widget _buildSmartSleepConfigSection(
+    BuildContext context,
+    SmartSleepSettings settings,
+    bool isSupported,
+  ) {
+    final s = S.of(context);
+    final cs = Theme.of(context).colorScheme;
+
+    void save(SmartSleepSettings next) {
+      ref.read(smartSleepSettingsProvider.notifier).update(next);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                isSupported ? Icons.nights_stay_rounded : Icons.info_outline,
+                size: 20,
+                color: isSupported ? cs.primary : cs.error,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  isSupported
+                      ? s.smartSleepDescription
+                      : s.smartSleepUnsupported,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          s.smartSleepStillDuration,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: SmartSleepSettings.stillMinutePresets.map((mins) {
+            return ChoiceChip(
+              label: Text(s.nMinutes(mins)),
+              selected: settings.stillMinutes == mins,
+              onSelected: (_) => save(settings.copyWith(stillMinutes: mins)),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          s.smartSleepSensitivity,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: SmartSleepSensitivity.values.map((tier) {
+            return ChoiceChip(
+              label: Text(_sensitivityLabel(s, tier)),
+              selected: settings.sensitivity == tier,
+              onSelected: (_) => save(settings.copyWith(sensitivity: tier)),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          s.smartSleepFadeOut,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: SmartSleepSettings.fadeOutSecondPresets.map((sec) {
+            return ChoiceChip(
+              label: Text(
+                sec == 0 ? s.smartSleepFadeOutOff : s.smartSleepSeconds(sec),
+              ),
+              selected: settings.fadeOutSeconds == sec,
+              onSelected: (_) => save(settings.copyWith(fadeOutSeconds: sec)),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          s.smartSleepMaxDuration,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: SmartSleepSettings.maxDurationMinutePresets.map((mins) {
+            return ChoiceChip(
+              label: Text(
+                mins == 0
+                    ? s.smartSleepMaxDurationOff
+                    : s.nHours(mins ~/ 60),
+              ),
+              selected: settings.maxDurationMinutes == mins,
+              onSelected: (_) =>
+                  save(settings.copyWith(maxDurationMinutes: mins)),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(s.smartSleepRequireScreenOff),
+          subtitle: Text(s.smartSleepRequireScreenOffSubtitle),
+          value: settings.requireScreenOff,
+          onChanged: (v) => save(settings.copyWith(requireScreenOff: v)),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: Text(s.smartSleepStopLiveSubtitle),
+          subtitle: Text(s.smartSleepStopLiveSubtitleSubtitle),
+          value: settings.stopLiveSubtitleOnSleep,
+          onChanged: (v) => save(settings.copyWith(stopLiveSubtitleOnSleep: v)),
+        ),
+        const SizedBox(height: 14),
+        FilledButton.icon(
+          onPressed: (!isSupported || _startingSmartSleep)
+              ? null
+              : () async {
+                  setState(() => _startingSmartSleep = true);
+                  final ok = await ref
+                      .read(sleepTimerProvider.notifier)
+                      .startSmartSleep(settings);
+                  if (!context.mounted) return;
+                  setState(() => _startingSmartSleep = false);
+                  if (ok) {
+                    // Close sheet immediately so the animated lunar sleep banner
+                    // and cover aura bloom directly on the player screen.
+                    Navigator.of(context).pop();
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(s.smartSleepStartFailed)),
+                    );
+                  }
+                },
+          icon: const Icon(Icons.nights_stay_rounded),
+          label: Text(s.smartSleepStart),
+        ),
+      ],
+    );
+  }
+
+  String _sensitivityLabel(S s, SmartSleepSensitivity sensitivity) {
+    return switch (sensitivity) {
+      SmartSleepSensitivity.relaxed => s.smartSleepSensitivityRelaxed,
+      SmartSleepSensitivity.standard => s.smartSleepSensitivityStandard,
+      SmartSleepSensitivity.sensitive => s.smartSleepSensitivitySensitive,
+    };
   }
 
   Widget _buildWaitingForTrackEndSection(BuildContext context, WidgetRef ref) {
@@ -276,31 +715,30 @@ class _SleepTimerDialogState extends ConsumerState<SleepTimerDialog> {
               });
             }
           },
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           child: Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   Icons.access_time,
-                  size: 48,
+                  size: 44,
                   color: Theme.of(context).colorScheme.onSecondaryContainer,
                 ),
                 const SizedBox(height: 12),
                 Text(
                   _selectedTime.format(context),
                   style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color:
-                            Theme.of(context).colorScheme.onSecondaryContainer,
-                        fontSize: 40,
-                      ),
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                    fontSize: 40,
+                  ),
                 ),
               ],
             ),
@@ -318,15 +756,14 @@ class _SleepTimerDialogState extends ConsumerState<SleepTimerDialog> {
               _selectedTime.minute,
             );
 
-            // 如果选择的时间已经过了，则设置为明天的这个时间
             final finalTime = targetTime.isBefore(now)
                 ? targetTime.add(const Duration(days: 1))
                 : targetTime;
 
             ref.read(sleepTimerProvider.notifier).setTimerUntil(
-                  finalTime,
-                  finishCurrentTrack: _finishCurrentTrack,
-                );
+              finalTime,
+              finishCurrentTrack: _finishCurrentTrack,
+            );
             Navigator.of(context).pop();
           },
           icon: const Icon(Icons.check),
@@ -343,12 +780,12 @@ class _SleepTimerDialogState extends ConsumerState<SleepTimerDialog> {
       (
         const Duration(minutes: 15),
         S.of(context).nMinutes(15),
-        Icons.bedtime_outlined
+        Icons.bedtime_outlined,
       ),
       (
         const Duration(minutes: 30),
         S.of(context).nMinutes(30),
-        Icons.bedtime_outlined
+        Icons.bedtime_outlined,
       ),
       (const Duration(hours: 1), S.of(context).nHours(1), Icons.bedtime),
       (const Duration(hours: 2), S.of(context).nHours(2), Icons.bedtime),
@@ -381,32 +818,33 @@ class _SleepTimerDialogState extends ConsumerState<SleepTimerDialog> {
     return InkWell(
       onTap: () {
         ref.read(sleepTimerProvider.notifier).setTimer(
-              duration,
-              finishCurrentTrack: _finishCurrentTrack,
-            );
+          duration,
+          finishCurrentTrack: _finishCurrentTrack,
+        );
+        Navigator.of(context).pop();
       },
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       child: Container(
-        width: 100,
+        width: 104,
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               icon,
-              size: 32,
+              size: 30,
               color: Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(height: 8),
             Text(
               label,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
+                fontWeight: FontWeight.w500,
+              ),
               textAlign: TextAlign.center,
             ),
           ],

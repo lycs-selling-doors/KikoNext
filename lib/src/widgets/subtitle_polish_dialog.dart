@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,12 +12,15 @@ import '../models/lyric/lyric_line.dart';
 import '../models/lyric/lyric_parser.dart';
 import '../providers/lyric_provider.dart';
 import '../screens/llm_settings_screen.dart';
+import '../services/script_attachment.dart';
 import '../services/subtitle_library_service.dart';
 import '../services/subtitle_polish_service.dart';
 import '../services/work_audio_collector.dart';
+import '../utils/encoding_utils.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/local_file_url.dart';
 import '../utils/snackbar_util.dart';
+import 'script_picker_section.dart';
 
 class SubtitlePolishDialog extends ConsumerStatefulWidget {
   const SubtitlePolishDialog({
@@ -26,6 +30,8 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     this.titleHint,
     this.workId,
     this.workTitle,
+    this.localDirectory,
+    this.fileTree,
     this.preloadedTracks,
     this.service,
   });
@@ -35,6 +41,8 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
   final String? titleHint;
   final int? workId;
   final String? workTitle;
+  final String? localDirectory;
+  final List<dynamic>? fileTree;
   final List<SubtitlePolishTrackInput>? preloadedTracks;
   final SubtitlePolishService? service;
 
@@ -45,6 +53,8 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     String? titleHint,
     int? workId,
     String? workTitle,
+    String? localDirectory,
+    List<dynamic>? fileTree,
     List<SubtitlePolishTrackInput>? preloadedTracks,
   }) {
     final p = context.kikoPalette;
@@ -65,6 +75,8 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
         titleHint: titleHint,
         workId: workId,
         workTitle: workTitle,
+        localDirectory: localDirectory,
+        fileTree: fileTree,
         preloadedTracks: preloadedTracks,
       ),
     );
@@ -76,6 +88,7 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     String? workTitle,
     List<SubtitlePolishTrackInput>? preloadedTracks,
     String? localDirectory,
+    List<dynamic>? fileTree,
   }) async {
     try {
       final tracks =
@@ -90,6 +103,8 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
         context,
         workId: workId,
         workTitle: workTitle,
+        localDirectory: localDirectory,
+        fileTree: fileTree,
         preloadedTracks: tracks,
       );
     } catch (_) {
@@ -128,7 +143,9 @@ class SubtitlePolishDialog extends ConsumerStatefulWidget {
     final tracks = <SubtitlePolishTrackInput>[];
     for (final file in files.map(path.normalize).toSet()) {
       try {
-        final lines = LyricParser.parse(await File(file).readAsString());
+        final lines = LyricParser.parse(
+          await EncodingUtils.readFileAsString(File(file)),
+        );
         if (lines.isEmpty) continue;
         final title = directory == null
             ? path.basename(file)
@@ -164,6 +181,7 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
   SubtitlePolishMode _mode = SubtitlePolishMode.polishJa;
   SubtitlePolishScope _scope = SubtitlePolishScope.chunked;
   LLMThinkingEffort? _effort;
+  ScriptAttachment? _script;
   List<SubtitlePolishTrackInput> _tracks = const [];
   final _selected = <String>{};
   bool _loadingTracks = false;
@@ -335,6 +353,7 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
           mode: _mode,
           scope: _scope,
           contextHint: hint,
+          script: _script,
           thinkingEffortOverride: _effort,
           onProgress: (done, total, _) => _progress(done, total),
         );
@@ -346,6 +365,7 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
           mode: _mode,
           scope: _scope,
           contextHint: hint,
+          script: _script,
           thinkingEffortOverride: _effort,
           targetFilePath: track?.filePath ?? widget.localFilePath,
           onProgress: _progress,
@@ -405,11 +425,17 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
             : '字幕润色完成',
       );
       Navigator.pop(context);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
+      final unsupportedBinary =
+          error is DioException &&
+          error.response?.statusCode == 400 &&
+          _script?.hasBinaryBytes == true;
       setState(() {
         _running = false;
-        _polishError = '字幕润色失败，请检查 LLM 配置和字幕文件后重试。';
+        _polishError = unsupportedBinary
+            ? '当前 LLM 接口不支持直接上传原文件 (${_script!.fileName})，请换用支持文件上传的接口/模型或转为文本后重试。'
+            : '字幕润色失败，请检查 LLM 配置和字幕文件后重试。';
       });
     }
   }
@@ -617,6 +643,18 @@ class _SubtitlePolishDialogState extends ConsumerState<SubtitlePolishDialog> {
                           const SizedBox(height: 8),
                         ],
                         _scopeControls(),
+                        const SizedBox(height: 4),
+                        ScriptPickerSection(
+                          workId: widget.workId,
+                          localDirectory:
+                              widget.localDirectory ??
+                              (widget.localFilePath != null
+                                  ? path.dirname(widget.localFilePath!)
+                                  : null),
+                          fileTree: widget.fileTree,
+                          enabled: !_running,
+                          onChanged: (script) => _script = script,
+                        ),
                         const SizedBox(height: 8),
                         TextField(
                           controller: _hint,

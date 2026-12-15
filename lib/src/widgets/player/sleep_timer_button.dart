@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../l10n/app_localizations.dart';
 import '../../providers/audio_provider.dart';
 import 'sleep_timer_dialog.dart';
 
@@ -20,7 +21,17 @@ class SleepTimerButton extends ConsumerWidget {
         iconSize != null; // 在横屏模式下我们传入了固定的 iconSize，用紧凑样式防止高度溢出
 
     if (timerState.isActive) {
-      // 定时器激活时显示带倒计时的按钮
+      final badgeText = timerState.remainingTime != null
+          ? timerState.formattedTime
+          : (timerState.isSmartSleep ? S.of(context).smartSleepShort : null);
+      final activeIcon = timerState.isFadingOut
+          ? Icons.volume_down_rounded
+          : timerState.isSmartSleep
+              ? Icons.nights_stay_rounded
+              : timerState.waitingForTrackEnd
+                  ? Icons.hourglass_bottom
+                  : Icons.timer;
+      // 定时器激活时显示带倒计时或智能入睡徽标的按钮
       return SizedBox(
         height: iconSize == null ? 62 : 40, // 固定高度确保对齐
         child: Align(
@@ -31,9 +42,7 @@ class SleepTimerButton extends ConsumerWidget {
               IconButton(
                 onPressed: () => SleepTimerDialog.show(context),
                 icon: Icon(
-                  timerState.waitingForTrackEnd
-                      ? Icons.hourglass_bottom
-                      : Icons.timer,
+                  activeIcon,
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 iconSize: iconSize,
@@ -45,9 +54,9 @@ class SleepTimerButton extends ConsumerWidget {
                     ? VisualDensity.compact
                     : VisualDensity.standard,
               ),
-              if (timerState.remainingTime != null)
+              if (badgeText != null && badgeText.isNotEmpty)
                 Text(
-                  timerState.formattedTime,
+                  badgeText,
                   style: TextStyle(
                     fontSize: 9,
                     height: 1.0,

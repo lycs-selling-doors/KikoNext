@@ -35,6 +35,39 @@ class _FakeApiService extends KikoeruApiService {
   }
 }
 
+String _nanoLabel(String id) => id == 'transcribe2-nano-galgame'
+    ? 'Transcribe 2 Nano · 本地导入'
+    : 'Transcribe 2 Nano · 日语 Galgame / ASMR 微调版 · ${id == LocalAsrModelStatus.nanoW8 ? "W8" : "W4"}';
+
+class _NanoEngine extends LocalAsrNotifier {
+  _NanoEngine(super.ref, String id) {
+    state = state.copyWith(
+      runtimeInfo: LocalAsrRuntimeInfo.fromMap({
+        'flavor': 'snapdragon',
+        'supportedBackends': ['CPU', 'HTP0'],
+      }),
+      modelStatus: LocalAsrModelStatus.fromMap({
+        'modelId': id,
+        'displayName': _nanoLabel(id),
+        'format': 'onnx',
+        'models': [
+          for (final key in [
+            LocalAsrModelStatus.nanoW8,
+            LocalAsrModelStatus.nanoW4,
+            'transcribe2-nano-galgame',
+          ])
+            {
+              'id': key,
+              'displayName': _nanoLabel(key),
+              'format': 'onnx',
+              'builtin': true,
+            },
+        ],
+      }),
+    );
+  }
+}
+
 class _LoadedEngine extends LocalAsrNotifier {
   _LoadedEngine(super.ref) {
     state = state.copyWith(
@@ -316,7 +349,85 @@ void main() {
     expect(find.text('每批最多句数'), findsNothing);
   });
 
+  test('self-test follows model and settings and ignores late results', () {
+    final model = LocalAsrModelStatus.fromMap({
+      'modelId': 'nano',
+      'installed': true,
+      'format': 'onnx',
+    });
+    final result = LocalAsrSelfTestResult.fromMap({
+      'modelId': 'nano',
+      'ok': true,
+      'backend': 'ONNX',
+      'loadMs': 2400,
+    });
+    final state = LocalAsrState.initial().copyWith(
+      modelStatus: model,
+      lastSelfTest: result,
+    );
+    expect(state.lastSelfTest, same(result));
+    expect(
+      state
+          .copyWith(
+            settings: state.settings.copyWith(performancePreset: 'full_speed'),
+          )
+          .lastSelfTest,
+      isNull,
+    );
+    final changed = state.copyWith(
+      modelStatus: LocalAsrModelStatus.fromMap({
+        'modelId': 'different',
+        'installed': true,
+      }),
+    );
+    expect(changed.lastSelfTest, isNull);
+    expect(changed.copyWith(lastSelfTest: result).lastSelfTest, isNull);
+    expect(state.copyWith(clearSelfTest: true).lastSelfTest, isNull);
+    expect(LocalAsrJob.fromMap({'stage': 'completed'}).modelName, isNull);
+    expect(
+      LocalAsrJob.fromMap({
+        'stage': 'transcribing',
+        'modelId': 'nano',
+        'modelName': 'Nano W8',
+      }).modelName,
+      'Nano W8',
+    );
+  });
+
   group('KikoNext screens smoke tests', () {
+    for (final entry in {
+      LocalAsrModelStatus.nanoW8: '下载并校验 · 623 MiB',
+      LocalAsrModelStatus.nanoW4: '下载并校验 · 432 MiB',
+      'transcribe2-nano-galgame': '导入 Nano 模型包',
+    }.entries) {
+      testWidgets('Nano model action for ${entry.key}', (tester) async {
+        await tester.pumpWidget(
+          _wrapWithApp(
+            const LocalAsrScreen(initialTab: 1),
+            overrides: [
+              localAsrProvider.overrideWith(
+                (ref) => _NanoEngine(ref, entry.key),
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(entry.value), findsOneWidget);
+        expect(find.text(_nanoLabel(entry.key)), findsWidgets);
+        expect(find.textContaining('日语 Galgame / ASMR 微调版 · W8'), findsWidgets);
+        expect(find.text('推荐 · 日语对白与耳语'), findsOneWidget);
+        await tester.ensureVisible(find.text('高级设置'));
+        await tester.tap(find.text('高级设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('ONNX Runtime · CPU'), findsOneWidget);
+        expect(find.text('推理引擎与自检'), findsOneWidget);
+        expect(find.text('后台静默'), findsOneWidget);
+        expect(find.text('双小核后台静默'), findsNothing);
+        expect(find.text('Hexagon HTP0 NPU'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('engine settings expand and scroll on narrow screens', (
       tester,
     ) async {

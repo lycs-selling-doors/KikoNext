@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -7,10 +8,13 @@ import 'package:permission_handler/permission_handler.dart';
 import '../models/audio_track.dart';
 import '../models/audio_gain_settings.dart';
 import '../models/audio_tap_playlist_mode.dart';
+import '../models/smart_sleep_settings.dart';
 import '../models/work.dart';
 import '../services/audio_player_service.dart';
 import '../services/log_service.dart';
 import '../services/playback_history_service.dart';
+import '../services/smart_sleep_service.dart';
+import 'live_subtitle_provider.dart' show liveSubtitleProvider;
 import 'settings_provider.dart';
 import 'history_provider.dart';
 import 'auth_provider.dart' show kikoeruApiServiceProvider;
@@ -228,7 +232,16 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
     });
   }
 
+  void _notifySmartSleepInteraction() {
+    if (_ref.read(sleepTimerProvider).isSmartSleep) {
+      unawaited(
+        _ref.read(sleepTimerProvider.notifier).notifyUserInteraction(),
+      );
+    }
+  }
+
   Future<void> playTrack(AudioTrack track) async {
+    _notifySmartSleepInteraction();
     await _pendingDismissal;
     final playlistMode = await _ref
         .read(audioTapPlaylistModeProvider.notifier)
@@ -268,6 +281,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
       {int startIndex = 0,
       Work? work,
       AudioTapPlaylistMode? playlistMode}) async {
+    _notifySmartSleepInteraction();
     await _pendingDismissal;
     if (tracks.isEmpty) return;
 
@@ -312,6 +326,7 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
   }
 
   Future<void> play() async {
+    _notifySmartSleepInteraction();
     await _pendingDismissal;
     await _service.play();
     _ref.read(miniPlayerVisibilityProvider.notifier).show();
@@ -341,32 +356,39 @@ class AudioPlayerController extends StateNotifier<AudioPlayerState> {
   }
 
   Future<void> seek(Duration position) async {
+    _notifySmartSleepInteraction();
     await _service.seek(position);
   }
 
   /// seek 并立即持久化历史（用于用户显式拖动进度条）
   Future<void> seekAndPersist(Duration position) async {
+    _notifySmartSleepInteraction();
     await _service.seek(position);
     await PlaybackHistoryService.instance.onSeekCommitted(position);
   }
 
   Future<void> seekForward(Duration duration) async {
+    _notifySmartSleepInteraction();
     await _service.seekForward(duration);
   }
 
   Future<void> seekBackward(Duration duration) async {
+    _notifySmartSleepInteraction();
     await _service.seekBackward(duration);
   }
 
   Future<void> skipToNext() async {
+    _notifySmartSleepInteraction();
     await _service.skipToNext();
   }
 
   Future<void> skipToPrevious() async {
+    _notifySmartSleepInteraction();
     await _service.skipToPrevious();
   }
 
   Future<void> skipToIndex(int index) async {
+    _notifySmartSleepInteraction();
     await _service.skipToIndex(index);
   }
 
@@ -459,35 +481,373 @@ final miniPlayerVisibilityProvider =
 
 // Sleep Timer Controller
 class SleepTimerController extends StateNotifier<SleepTimerState> {
+  static const Duration _fadeTickInterval = Duration(milliseconds: 200);
+
   final AudioPlayerService _service;
   final Future<void> Function() pause;
   final DateTime Function() _now;
+  final SmartSleepBridge _smartSleepBridge;
+  final Future<void> Function(double multiplier) _setFadeMultiplier;
+  final void Function()? onSleepStopSideEffects;
+
   Timer? _timer;
   Timer? _countdownTimer;
   StreamSubscription? _trackSubscription;
   StreamSubscription<void>? _trackEndSubscription;
 
+  StreamSubscription<SmartSleepNativeEvent>? _smartEventSub;
+  Timer? _smartUiTimer;
+  Timer? _fadeTimer;
+  DateTime? _lastStillSyncAt;
+  Duration _lastStillSyncElapsed = Duration.zero;
+  int _fadeGeneration = 0;
+
   SleepTimerController(
     this._service, {
     required this.pause,
     DateTime Function()? now,
+    SmartSleepBridge? smartSleepBridge,
+    Future<void> Function(double multiplier)? setFadeMultiplier,
+    this.onSleepStopSideEffects,
   }) : _now = now ?? DateTime.now,
+       _smartSleepBridge =
+           smartSleepBridge ?? MethodChannelSmartSleepBridge.instance,
+       _setFadeMultiplier =
+           setFadeMultiplier ?? _service.setSleepFadeMultiplier,
        super(const SleepTimerState());
 
   /// 设置定时器（按时长）
   void setTimer(Duration duration, {bool finishCurrentTrack = false}) {
     final endTime = _now().add(duration);
-    _setTimerInternal(endTime, finishCurrentTrack: finishCurrentTrack);
+    _setTimerInternal(
+      endTime,
+      mode: SleepTimerMode.duration,
+      finishCurrentTrack: finishCurrentTrack,
+    );
   }
 
   /// 设置定时器（按指定时间）
   void setTimerUntil(DateTime targetTime, {bool finishCurrentTrack = false}) {
-    _setTimerInternal(targetTime, finishCurrentTrack: finishCurrentTrack);
+    _setTimerInternal(
+      targetTime,
+      mode: SleepTimerMode.until,
+      finishCurrentTrack: finishCurrentTrack,
+    );
+  }
+
+  /// 开启智能入睡停播
+  Future<bool> startSmartSleep(
+    SmartSleepSettings settings, {
+    Duration? stillDurationOverride,
+  }) async {
+    cancelTimer();
+
+    _smartEventSub = _smartSleepBridge.events.listen(
+      _handleSmartSleepEvent,
+      onError: (Object error) {
+        _log.captureOutput('[SmartSleep] Event stream error: $error');
+      },
+    );
+
+    SmartSleepNativeEvent? initial;
+    try {
+      initial = await _smartSleepBridge.start(
+        settings,
+        stillDurationOverride: stillDurationOverride,
+      );
+    } catch (error) {
+      _log.captureOutput('[SmartSleep] Failed to start: $error');
+      cancelTimer();
+      return false;
+    }
+
+    if (initial == null) {
+      cancelTimer();
+      return false;
+    }
+
+    final target = stillDurationOverride ?? settings.stillDuration;
+    final initialPhase = _mapNativePhase(initial.phase);
+    _lastStillSyncAt = _now();
+    _lastStillSyncElapsed = initial.stillElapsed;
+
+    state = SleepTimerState(
+      isActive: true,
+      mode: SleepTimerMode.smartSleep,
+      smartSleepPhase: initialPhase,
+      stillElapsed: initial.stillElapsed,
+      stillTarget: initial.stillTarget > Duration.zero
+          ? initial.stillTarget
+          : target,
+      totalElapsed: initial.totalElapsed,
+      maxDuration: settings.maxDuration,
+      remainingTime: _computeSmartRemaining(
+        initialPhase,
+        initial.stillElapsed,
+        initial.stillTarget > Duration.zero ? initial.stillTarget : target,
+        null,
+      ),
+      smartSleepSettings: settings,
+    );
+
+    _startSmartUiTicker();
+    return true;
+  }
+
+  /// 在智能入睡运行中热更新设置（例如切换灵敏度、淡出时长等）
+  Future<void> updateSmartSleepSettings(SmartSleepSettings settings) async {
+    if (!state.isSmartSleep) return;
+    state = state.copyWith(
+      smartSleepSettings: settings,
+      stillTarget: settings.stillDuration,
+      maxDuration: settings.maxDuration,
+    );
+    try {
+      final updated = await _smartSleepBridge.updateConfig(settings);
+      if (updated != null && state.isSmartSleep) {
+        _applySmartSnapshot(updated);
+      }
+    } catch (error) {
+      _log.captureOutput('[SmartSleep] Failed to update config: $error');
+    }
+  }
+
+  /// 通知原生检测器发生用户主动交互（重置静止计时；若在淡出期则立刻恢复音量）
+  Future<void> notifyUserInteraction() async {
+    if (!state.isSmartSleep) return;
+    if (state.isFadingOut) {
+      _cancelFadeAndRestore();
+    }
+    try {
+      final updated = await _smartSleepBridge.notifyUserInteraction();
+      if (updated != null && state.isSmartSleep) {
+        _applySmartSnapshot(updated);
+      }
+    } catch (error) {
+      _log.captureOutput(
+        '[SmartSleep] Failed to notify user interaction: $error',
+      );
+    }
+  }
+
+  void _handleSmartSleepEvent(SmartSleepNativeEvent event) {
+    if (!state.isSmartSleep) return;
+
+    switch (event.event) {
+      case SmartSleepNativeEventType.sleepTriggered:
+      case SmartSleepNativeEventType.maxDurationTriggered:
+        if (!state.isFadingOut) {
+          _applySmartSnapshot(event, overridePhase: SmartSleepPhase.fadingOut);
+          _beginFadeOut();
+        }
+        return;
+
+      case SmartSleepNativeEventType.motionReset:
+      case SmartSleepNativeEventType.screenOnReset:
+      case SmartSleepNativeEventType.interactionReset:
+        if (state.isFadingOut) {
+          _cancelFadeAndRestore();
+        }
+        _applySmartSnapshot(event);
+        return;
+
+      case SmartSleepNativeEventType.snapshot:
+      case SmartSleepNativeEventType.progress:
+        if (!state.isFadingOut) {
+          _applySmartSnapshot(event);
+        }
+        return;
+    }
+  }
+
+  void _applySmartSnapshot(
+    SmartSleepNativeEvent event, {
+    SmartSleepPhase? overridePhase,
+  }) {
+    final phase = overridePhase ?? _mapNativePhase(event.phase);
+    final target = event.stillTarget > Duration.zero
+        ? event.stillTarget
+        : (state.stillTarget ?? state.smartSleepSettings.stillDuration);
+    final elapsed = event.stillElapsed > target ? target : event.stillElapsed;
+
+    _lastStillSyncAt = _now();
+    _lastStillSyncElapsed = elapsed;
+
+    final nextFadeRemaining = phase == SmartSleepPhase.fadingOut
+        ? (state.fadeRemaining ?? state.smartSleepSettings.fadeOutDuration)
+        : null;
+    final nextRemaining = _computeSmartRemaining(
+      phase,
+      elapsed,
+      target,
+      nextFadeRemaining,
+    );
+
+    state = state.copyWith(
+      isActive: true,
+      mode: SleepTimerMode.smartSleep,
+      smartSleepPhase: phase,
+      stillElapsed: elapsed,
+      stillTarget: target,
+      totalElapsed: event.totalElapsed,
+      maxDuration: event.maxDuration,
+      fadeRemaining: nextFadeRemaining,
+      clearFadeRemaining: phase != SmartSleepPhase.fadingOut,
+      remainingTime: nextRemaining,
+      clearRemainingTime: nextRemaining == null,
+    );
+  }
+
+  void _startSmartUiTicker() {
+    _smartUiTimer?.cancel();
+    _smartUiTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!state.isSmartSleep ||
+          state.smartSleepPhase != SmartSleepPhase.detectingStillness) {
+        return;
+      }
+      final syncAt = _lastStillSyncAt;
+      final target = state.stillTarget;
+      if (syncAt == null || target == null) return;
+
+      final delta = _now().difference(syncAt);
+      if (delta.isNegative) return;
+      final interpolated = _lastStillSyncElapsed + delta;
+      final clamped = interpolated > target ? target : interpolated;
+      state = state.copyWith(
+        stillElapsed: clamped,
+        remainingTime: _computeSmartRemaining(
+          SmartSleepPhase.detectingStillness,
+          clamped,
+          target,
+          null,
+        ),
+      );
+    });
+  }
+
+  void _beginFadeOut() {
+    final fadeDuration = state.smartSleepSettings.fadeOutDuration;
+    final generation = ++_fadeGeneration;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+
+    if (fadeDuration <= Duration.zero || !_service.playing) {
+      unawaited(_executeSmartSleepPause(generation));
+      return;
+    }
+
+    final fadeStart = _now();
+    final totalMs = fadeDuration.inMilliseconds;
+    state = state.copyWith(
+      smartSleepPhase: SmartSleepPhase.fadingOut,
+      fadeRemaining: fadeDuration,
+      remainingTime: fadeDuration,
+    );
+
+    _fadeTimer = Timer.periodic(_fadeTickInterval, (timer) {
+      if (generation != _fadeGeneration || !state.isFadingOut) {
+        timer.cancel();
+        return;
+      }
+
+      final elapsed = _now().difference(fadeStart);
+      final progress = (elapsed.inMilliseconds / totalMs).clamp(0.0, 1.0);
+      final remainingMs = math.max(0, totalMs - elapsed.inMilliseconds);
+      final remaining = Duration(milliseconds: remainingMs);
+
+      // Smooth cosine roll-off sounds gentler on ASMR listening than linear ramp.
+      final multiplier = progress >= 1.0
+          ? 0.0
+          : math.cos(progress * (math.pi / 2.0)).clamp(0.0, 1.0);
+      unawaited(_setFadeMultiplier(multiplier));
+
+      state = state.copyWith(
+        fadeRemaining: remaining,
+        remainingTime: remaining,
+      );
+
+      if (progress >= 1.0) {
+        timer.cancel();
+        _fadeTimer = null;
+        unawaited(_executeSmartSleepPause(generation));
+      }
+    });
+  }
+
+  void _cancelFadeAndRestore() {
+    _fadeGeneration++;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    unawaited(_setFadeMultiplier(1.0));
+  }
+
+  Future<void> _executeSmartSleepPause(int generation) async {
+    if (generation != _fadeGeneration || !state.isSmartSleep) return;
+    final shouldStopLiveSubtitle =
+        state.smartSleepSettings.stopLiveSubtitleOnSleep;
+
+    // Start pausing while output multiplier is still at 0 so there is no pop.
+    final pausing = Future<void>.sync(pause);
+    _cancelTimerInternal(restoreFade: false);
+
+    if (shouldStopLiveSubtitle) {
+      try {
+        onSleepStopSideEffects?.call();
+      } catch (error) {
+        _log.captureOutput('[SmartSleep] Stop side-effect failed: $error');
+      }
+    }
+
+    try {
+      await pausing;
+    } catch (error) {
+      _log.captureOutput('[SmartSleep] Failed to pause playback: $error');
+    } finally {
+      try {
+        await _setFadeMultiplier(1.0);
+      } catch (error) {
+        _log.captureOutput('[SmartSleep] Failed to restore volume: $error');
+      }
+    }
+  }
+
+  static SmartSleepPhase _mapNativePhase(String raw) {
+    switch (raw) {
+      case 'detecting_stillness':
+        return SmartSleepPhase.detectingStillness;
+      case 'triggered':
+        return SmartSleepPhase.fadingOut;
+      case 'waiting_screen_off':
+      default:
+        return SmartSleepPhase.waitingScreenOff;
+    }
+  }
+
+  static Duration? _computeSmartRemaining(
+    SmartSleepPhase phase,
+    Duration elapsed,
+    Duration target,
+    Duration? fadeRemaining,
+  ) {
+    switch (phase) {
+      case SmartSleepPhase.fadingOut:
+        return fadeRemaining ?? Duration.zero;
+      case SmartSleepPhase.detectingStillness:
+        final left = target - elapsed;
+        return left.isNegative ? Duration.zero : left;
+      case SmartSleepPhase.waitingScreenOff:
+      case SmartSleepPhase.idle:
+        return null;
+    }
   }
 
   /// 内部方法：设置定时器到指定时间
-  void _setTimerInternal(DateTime endTime, {bool finishCurrentTrack = false}) {
-    // 取消现有定时器
+  void _setTimerInternal(
+    DateTime endTime, {
+    required SleepTimerMode mode,
+    bool finishCurrentTrack = false,
+  }) {
+    // 取消现有定时器（含智能入睡）
     cancelTimer();
 
     final duration = endTime.difference(_now());
@@ -515,6 +875,7 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
       }
       state = SleepTimerState(
         isActive: true,
+        mode: mode,
         endTime: endTime,
         remainingTime: remaining,
         finishCurrentTrack: finishCurrentTrack,
@@ -523,6 +884,7 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
 
     state = SleepTimerState(
       isActive: true,
+      mode: mode,
       endTime: endTime,
       remainingTime: duration,
       finishCurrentTrack: finishCurrentTrack,
@@ -579,8 +941,15 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
     }
   }
 
-  /// 取消定时器
+  /// 取消定时器（兼容普通定时与智能入睡）
   void cancelTimer() {
+    _cancelTimerInternal(restoreFade: true);
+  }
+
+  void _cancelTimerInternal({required bool restoreFade}) {
+    final wasSmartSleep = state.isSmartSleep || _smartEventSub != null;
+    final wasFading = _fadeTimer != null || state.isFadingOut;
+
     _timer?.cancel();
     _timer = null;
     _countdownTimer?.cancel();
@@ -589,12 +958,30 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
     _trackSubscription = null;
     _trackEndSubscription?.cancel();
     _trackEndSubscription = null;
+
+    _fadeGeneration++;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    _smartUiTimer?.cancel();
+    _smartUiTimer = null;
+    _smartEventSub?.cancel();
+    _smartEventSub = null;
+    _lastStillSyncAt = null;
+    _lastStillSyncElapsed = Duration.zero;
+
+    if (wasSmartSleep) {
+      unawaited(_smartSleepBridge.stop());
+    }
+    if (restoreFade && wasFading) {
+      unawaited(_setFadeMultiplier(1.0));
+    }
+
     state = const SleepTimerState();
   }
 
   /// 添加时间（延长定时器）
   void addTime(Duration duration) {
-    if (state.isActive && state.endTime != null) {
+    if (state.isActive && !state.isSmartSleep && state.endTime != null) {
       final now = _now();
       final baseTime = state.endTime!.isAfter(now) ? state.endTime! : now;
       final newEndTime = baseTime.add(duration);
@@ -610,6 +997,13 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
     _countdownTimer?.cancel();
     _trackSubscription?.cancel();
     _trackEndSubscription?.cancel();
+    _fadeGeneration++;
+    _fadeTimer?.cancel();
+    _smartUiTimer?.cancel();
+    _smartEventSub?.cancel();
+    if (state.isSmartSleep) {
+      unawaited(_smartSleepBridge.stop());
+    }
     super.dispose();
   }
 }
@@ -617,32 +1011,81 @@ class SleepTimerController extends StateNotifier<SleepTimerState> {
 // Sleep Timer State
 class SleepTimerState {
   final bool isActive;
+  final SleepTimerMode mode;
   final DateTime? endTime;
   final Duration? remainingTime;
   final bool finishCurrentTrack;
   final bool waitingForTrackEnd;
+  final SmartSleepPhase smartSleepPhase;
+  final Duration? stillElapsed;
+  final Duration? stillTarget;
+  final Duration? totalElapsed;
+  final Duration? maxDuration;
+  final Duration? fadeRemaining;
+  final SmartSleepSettings smartSleepSettings;
 
   const SleepTimerState({
     this.isActive = false,
+    this.mode = SleepTimerMode.duration,
     this.endTime,
     this.remainingTime,
     this.finishCurrentTrack = false,
     this.waitingForTrackEnd = false,
+    this.smartSleepPhase = SmartSleepPhase.idle,
+    this.stillElapsed,
+    this.stillTarget,
+    this.totalElapsed,
+    this.maxDuration,
+    this.fadeRemaining,
+    this.smartSleepSettings = const SmartSleepSettings(),
   });
+
+  bool get isSmartSleep => isActive && mode == SleepTimerMode.smartSleep;
+  bool get isFadingOut =>
+      isSmartSleep && smartSleepPhase == SmartSleepPhase.fadingOut;
+
+  double get stillnessProgress {
+    final elapsed = stillElapsed?.inMilliseconds ?? 0;
+    final target = stillTarget?.inMilliseconds ?? 0;
+    if (target <= 0) return 0.0;
+    return (elapsed / target).clamp(0.0, 1.0);
+  }
 
   SleepTimerState copyWith({
     bool? isActive,
+    SleepTimerMode? mode,
     DateTime? endTime,
     Duration? remainingTime,
+    bool clearRemainingTime = false,
     bool? finishCurrentTrack,
     bool? waitingForTrackEnd,
+    SmartSleepPhase? smartSleepPhase,
+    Duration? stillElapsed,
+    Duration? stillTarget,
+    Duration? totalElapsed,
+    Duration? maxDuration,
+    Duration? fadeRemaining,
+    bool clearFadeRemaining = false,
+    SmartSleepSettings? smartSleepSettings,
   }) {
     return SleepTimerState(
       isActive: isActive ?? this.isActive,
+      mode: mode ?? this.mode,
       endTime: endTime ?? this.endTime,
-      remainingTime: remainingTime ?? this.remainingTime,
+      remainingTime: clearRemainingTime
+          ? null
+          : (remainingTime ?? this.remainingTime),
       finishCurrentTrack: finishCurrentTrack ?? this.finishCurrentTrack,
       waitingForTrackEnd: waitingForTrackEnd ?? this.waitingForTrackEnd,
+      smartSleepPhase: smartSleepPhase ?? this.smartSleepPhase,
+      stillElapsed: stillElapsed ?? this.stillElapsed,
+      stillTarget: stillTarget ?? this.stillTarget,
+      totalElapsed: totalElapsed ?? this.totalElapsed,
+      maxDuration: maxDuration ?? this.maxDuration,
+      fadeRemaining: clearFadeRemaining
+          ? null
+          : (fadeRemaining ?? this.fadeRemaining),
+      smartSleepSettings: smartSleepSettings ?? this.smartSleepSettings,
     );
   }
 
@@ -659,7 +1102,25 @@ class SleepTimerState {
       return '$minutes:${seconds.toString().padLeft(2, '0')}';
     }
   }
+
+  String get formattedStillElapsed {
+    final d = stillElapsed ?? Duration.zero;
+    final minutes = d.inMinutes;
+    final seconds = d.inSeconds.remainder(60);
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  String get formattedStillTarget {
+    final d = stillTarget ?? smartSleepSettings.stillDuration;
+    final minutes = d.inMinutes;
+    final seconds = d.inSeconds.remainder(60);
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
 }
+
+final smartSleepSupportedProvider = FutureProvider<bool>((ref) async {
+  return MethodChannelSmartSleepBridge.instance.isSupported();
+});
 
 // Sleep Timer Provider
 final sleepTimerProvider =
@@ -667,5 +1128,10 @@ final sleepTimerProvider =
       return SleepTimerController(
         ref.read(audioPlayerServiceProvider),
         pause: () => ref.read(audioPlayerControllerProvider.notifier).pause(),
+        onSleepStopSideEffects: () {
+          if (ref.read(liveSubtitleProvider) != null) {
+            ref.read(liveSubtitleProvider.notifier).stop();
+          }
+        },
       );
     });

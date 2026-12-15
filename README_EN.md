@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%20arm64--v8a-3DDC84?logo=android)](https://github.com/lycs-selling-doors/KikoNext/releases)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**KikoNext** (`v0.2.0`) is an Android-only (`arm64-v8a`) ASMR client forked from the upstream open-source project **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)**, combining an original flat "Acoustic Studio" UI redesign with on-device Japanese ASMR speech recognition and live streaming subtitle translation.
+**KikoNext** (`v0.2.1`) is an Android-only (`arm64-v8a`) ASMR client forked from the upstream open-source project **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)**, combining an original flat "Acoustic Studio" UI redesign with on-device Japanese ASMR speech recognition and live streaming subtitle translation.
 
 > **Upstream Attribution, License & Non-Commercial Notice**
 > - This project is derived from **[KikoFlu](https://github.com/pa-jesusf/KikoFlu)** and is licensed under the **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**. Huge thanks to the upstream author and all contributors.

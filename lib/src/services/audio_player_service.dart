@@ -117,9 +117,10 @@ class AudioPlayerService {
   bool _hapticsEnabled = false;
   double _hapticsIntensity = 0.85;
 
-  // Logical user volume and the independent global gain setting.
+  // Logical user volume, independent global gain, and transient sleep fade multiplier.
   double _userVolume = 1;
   double _audioGainDecibels = AudioGainSettings.defaultDecibels;
+  double _sleepFadeMultiplier = 1.0;
   bool _audioPassthroughEnabled = false;
 
   // Stream controllers
@@ -766,6 +767,10 @@ class AudioPlayerService {
   // Playback controls
   Future<void> play() async {
     _sessionCompleted = false;
+    if (_sleepFadeMultiplier < 1.0) {
+      _sleepFadeMultiplier = 1.0;
+      await _applyOutputLevel();
+    }
 
     // macOS specific: Ensure completion check timer is running
     if (Platform.isMacOS &&
@@ -1192,6 +1197,16 @@ class AudioPlayerService {
     await _applyOutputLevel();
   }
 
+  /// Transient attenuation factor [0.0, 1.0] used by Smart Sleep fade-out.
+  /// Keeps [_userVolume] and [_audioGainDecibels] untouched so restoring to 1.0
+  /// always recovers the user's exact listening level.
+  Future<void> setSleepFadeMultiplier(double multiplier) async {
+    final clamped = multiplier.clamp(0.0, 1.0).toDouble();
+    if (_sleepFadeMultiplier == clamped) return;
+    _sleepFadeMultiplier = clamped;
+    await _applyOutputLevel();
+  }
+
   Future<void> updateAudioGain(double decibels) async {
     _audioGainDecibels = AudioGainSettings.normalize(decibels);
     await _applyOutputLevel();
@@ -1201,23 +1216,28 @@ class AudioPlayerService {
     final gainDecibels = _audioPassthroughEnabled
         ? AudioGainSettings.defaultDecibels
         : _audioGainDecibels;
+    final fade = _sleepFadeMultiplier;
 
     if (Platform.isAndroid) {
       final enhancer = _androidLoudnessEnhancer;
       if (enhancer != null) {
-        await enhancer.setTargetGain(math.max(gainDecibels, 0));
-        await enhancer.setEnabled(gainDecibels > 0);
+        final effectiveGain = fade <= 0.001
+            ? 0.0
+            : math.max(gainDecibels, 0) * fade;
+        await enhancer.setTargetGain(effectiveGain);
+        await enhancer.setEnabled(effectiveGain > 0);
       }
-      final effectiveVolume = gainDecibels < 0
-          ? _userVolume * AudioGainSettings.linearMultiplier(gainDecibels)
-          : _userVolume;
+      final effectiveVolume = (gainDecibels < 0
+              ? _userVolume * AudioGainSettings.linearMultiplier(gainDecibels)
+              : _userVolume) *
+          fade;
       await _player.setVolume(effectiveVolume);
       return;
     }
 
     if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       final effectiveVolume =
-          _userVolume * AudioGainSettings.linearMultiplier(gainDecibels);
+          _userVolume * AudioGainSettings.linearMultiplier(gainDecibels) * fade;
       await _player.setVolume(effectiveVolume);
       return;
     }
@@ -1226,7 +1246,8 @@ class AudioPlayerService {
     // reliable. Ignore positive values instead of pretending they work.
     final effectiveVolume =
         _userVolume *
-        AudioGainSettings.linearMultiplier(math.min(gainDecibels, 0));
+        AudioGainSettings.linearMultiplier(math.min(gainDecibels, 0)) *
+        fade;
     await _player.setVolume(effectiveVolume);
   }
 
