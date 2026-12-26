@@ -542,6 +542,8 @@ class LocalAsrJob {
   final int createdAtMs;
   final int updatedAtMs;
 
+  bool get isRunning => isActive && stage != 'queued';
+
   bool get isActive =>
       stage == 'queued' ||
       stage == 'downloading_audio' ||
@@ -555,6 +557,33 @@ class LocalAsrJob {
   bool get isCompleted => stage == 'completed';
   bool get isPaused => stage == 'paused';
   bool get isFailed => stage == 'failed';
+
+  int get displayBucket {
+    if (isRunning) return 0;
+    if (stage == 'queued') return 1;
+    if (isPaused) return 2;
+    return 3;
+  }
+
+  /// Sorts ASR jobs for UI display:
+  /// 0) currently processing jobs pinned at the very top,
+  /// 1) queued jobs in FIFO order,
+  /// 2) paused jobs newest-first,
+  /// 3) completed/failed/cancelled jobs newest-first.
+  static List<LocalAsrJob> sortForDisplay(Iterable<LocalAsrJob> jobs) {
+    final list = jobs.toList(growable: false);
+    list.sort((a, b) {
+      final bucket = a.displayBucket.compareTo(b.displayBucket);
+      if (bucket != 0) return bucket;
+      if (a.displayBucket == 1) {
+        return a.createdAtMs.compareTo(b.createdAtMs);
+      }
+      final updated = b.updatedAtMs.compareTo(a.updatedAtMs);
+      if (updated != 0) return updated;
+      return b.createdAtMs.compareTo(a.createdAtMs);
+    });
+    return list;
+  }
 
   factory LocalAsrJob.fromMap(Map<Object?, Object?> map) {
     return LocalAsrJob(

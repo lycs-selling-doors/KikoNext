@@ -15,6 +15,10 @@ class UpdateService {
       'kikonext_last_notified_version';
   static const String _keyLastCheckTime = 'kikonext_last_check_time';
   static final _tagDecoration = RegExp(r'^v|\(.*\)$', caseSensitive: false);
+  static final _flavorSuffix = RegExp(
+    r'-(?:cpu|snapdragon|nano|onnx)$',
+    caseSensitive: false,
+  );
   static final _versionPattern = RegExp(
     r'^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$',
   );
@@ -141,13 +145,16 @@ class UpdateService {
   static String _normalizeTag(String tag) =>
       tag.trim().replaceAll(_tagDecoration, '').trim();
 
+  static String _stripFlavorSuffix(String version) =>
+      version.replaceFirst(_flavorSuffix, '');
+
   @visibleForTesting
   static int compareVersions(String v1, String v2) {
     final first = _versionPattern.firstMatch(
-      _normalizeTag(v1).split('+').first,
+      _stripFlavorSuffix(_normalizeTag(v1).split('+').first),
     );
     final second = _versionPattern.firstMatch(
-      _normalizeTag(v2).split('+').first,
+      _stripFlavorSuffix(_normalizeTag(v2).split('+').first),
     );
     if (first == null || second == null) return 0;
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -16,8 +17,14 @@ class PermissionsScreen extends StatefulWidget {
 }
 
 class _PermissionsScreenState extends State<PermissionsScreen> {
+  static const _floatingChannel = MethodChannel(
+    'com.kikoeru.flutter/floating_lyric',
+  );
+
   bool _notificationGranted = false;
   bool _ignoreBatteryOptimizationsGranted = false;
+  bool _overlayGranted = false;
+  bool _storageGranted = false;
   bool _isCheckingPermissions = true;
 
   @override
@@ -39,6 +46,24 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       // 检查电池优化豁免权限（后台运行）
       final batteryStatus = await Permission.ignoreBatteryOptimizations.status;
       _ignoreBatteryOptimizationsGranted = batteryStatus.isGranted;
+
+      // 检查桌面悬浮窗权限（悬浮字幕）
+      try {
+        _overlayGranted =
+            await _floatingChannel.invokeMethod<bool>('hasPermission') ?? false;
+      } catch (_) {
+        final overlayStatus = await Permission.systemAlertWindow.status;
+        _overlayGranted = overlayStatus.isGranted;
+      }
+
+      // 检查本地存储权限（导入字幕/自定义下载目录）
+      final manageStorage = await Permission.manageExternalStorage.status;
+      final legacyStorage = await Permission.storage.status;
+      final audioAccess = await Permission.audio.status;
+      _storageGranted =
+          manageStorage.isGranted ||
+          legacyStorage.isGranted ||
+          audioAccess.isGranted;
     } catch (e) {
       debugPrint('检查权限失败: $e');
     }
@@ -47,6 +72,47 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
       setState(() {
         _isCheckingPermissions = false;
       });
+    }
+  }
+
+  Future<void> _requestOverlayPermission() async {
+    try {
+      await _floatingChannel.invokeMethod<bool>('requestPermission');
+      if (mounted) {
+        SnackBarUtil.showInfo(context, '请在系统设置中开启悬浮窗权限后返回刷新');
+      }
+    } catch (_) {
+      final status = await Permission.systemAlertWindow.request();
+      if (mounted && status.isPermanentlyDenied) {
+        _showOpenSettingsDialog('悬浮窗权限');
+      }
+    }
+    if (mounted) await _checkPermissions();
+  }
+
+  Future<void> _requestStoragePermission() async {
+    try {
+      var status = await Permission.storage.request();
+      if (!status.isGranted) {
+        status = await Permission.audio.request();
+      }
+      if (!status.isGranted) {
+        status = await Permission.manageExternalStorage.request();
+      }
+      if (mounted) {
+        if (status.isGranted) {
+          SnackBarUtil.showSuccess(context, '存储访问权限已授权');
+        } else if (status.isPermanentlyDenied) {
+          _showOpenSettingsDialog('本地存储权限');
+        } else {
+          SnackBarUtil.showWarning(context, '未授予存储访问权限');
+        }
+        await _checkPermissions();
+      }
+    } catch (e) {
+      if (mounted) {
+        SnackBarUtil.showError(context, '请求存储权限失败: $e');
+      }
     }
   }
 
@@ -199,6 +265,18 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                         S.of(context).backgroundRunningPermission,
                         S.of(context).backgroundRunningPermissionDesc,
                       ),
+                      const SizedBox(height: 8),
+                      _buildPermissionExplanation(
+                        context,
+                        '悬浮窗权限',
+                        '用于在其他应用上层显示桌面悬浮字幕。',
+                      ),
+                      const SizedBox(height: 8),
+                      _buildPermissionExplanation(
+                        context,
+                        '本地存储权限',
+                        '用于自定义下载目录、读取本地音频与批量导入外部字幕。',
+                      ),
                     ],
                   ),
                 ),
@@ -242,6 +320,50 @@ class _PermissionsScreenState extends State<PermissionsScreen> {
                         ? const Icon(Icons.check_circle, color: Colors.green)
                         : FilledButton(
                             onPressed: _requestIgnoreBatteryOptimizations,
+                            child: Text(S.of(context).requestPermission),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // 悬浮窗权限（桌面悬浮字幕）
+                SettingsSectionCard(
+                  child: SettingsListTile(
+                    icon: Icons.picture_in_picture_alt_outlined,
+                    iconColor: _overlayGranted
+                        ? Colors.green
+                        : Theme.of(context).colorScheme.primary,
+                    iconSize: 32,
+                    title: '悬浮窗权限',
+                    subtitle: _overlayGranted
+                        ? '已授权 - 可在其他应用上方显示桌面悬浮字幕'
+                        : '未授权 - 开启桌面悬浮字幕时需要此权限',
+                    trailing: _overlayGranted
+                        ? const Icon(Icons.check_circle, color: Colors.green)
+                        : FilledButton(
+                            onPressed: _requestOverlayPermission,
+                            child: Text(S.of(context).requestPermission),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // 本地存储权限
+                SettingsSectionCard(
+                  child: SettingsListTile(
+                    icon: Icons.folder_open_outlined,
+                    iconColor: _storageGranted
+                        ? Colors.green
+                        : Theme.of(context).colorScheme.primary,
+                    iconSize: 32,
+                    title: '本地存储权限',
+                    subtitle: _storageGranted
+                        ? '已授权 - 可访问本地下载路径与外部字幕文件'
+                        : '未授权 - 用于自定义下载路径与读取外部音频/字幕',
+                    trailing: _storageGranted
+                        ? const Icon(Icons.check_circle, color: Colors.green)
+                        : FilledButton(
+                            onPressed: _requestStoragePermission,
                             child: Text(S.of(context).requestPermission),
                           ),
                   ),

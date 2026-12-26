@@ -97,12 +97,12 @@ class CompactRadioOptionGroup<T> extends StatelessWidget {
         vertical: hasSubtitle ? -1 : -2,
       ),
       radioScaleFactor: 0.9,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       selectedTileColor: colorScheme.primaryContainer.withValues(alpha: 0.42),
       title: DefaultTextStyle.merge(
         style: TextStyle(
           color: titleColor,
-          fontSize: 17,
+          fontSize: 15,
           fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
         ),
         child: option.title,

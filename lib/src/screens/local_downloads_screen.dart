@@ -625,6 +625,23 @@ class _LocalDownloadsScreenState extends ConsumerState<LocalDownloadsScreen>
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
+                      if (allGroupedTasks.isEmpty) ...[
+                        const SizedBox(height: 8),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: Text(
+                            '可在「发现」页点进任意作品选择曲目下载，或点击右下角按钮查看下载队列。',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant
+                                  .withValues(alpha: 0.78),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

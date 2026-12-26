@@ -143,7 +143,7 @@ final class AsrSettingsStore {
                 prefs.getString("customCpuMask", null), nullableInt("customThreads"), batch,
                 nullableInt("ubatchSize"), prefs.getInt("contextSize", 2048), prefs.getInt("maxTokens", 256),
                 nullableInt("customNice"), nullableInt("customBulkGapMillis"),
-                prefs.getString("activeModelId", AsrModelManager.MODEL_ID), prefs.getString("customVadPath", null));
+                prefs.getString("activeModelId", AsrModelManager.NANO_W8), prefs.getString("customVadPath", null));
     }
 
     private Integer nullableInt(String key) { return prefs.contains(key) ? prefs.getInt(key, 0) : null; }

@@ -1,12 +1,8 @@
-import 'dart:math';
-
-// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../models/sort_options.dart';
-import '../models/work.dart';
 import '../providers/auth_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/tag_catalog_provider.dart';
@@ -23,10 +19,10 @@ import '../widgets/kiko_next_brand.dart';
 import '../widgets/liquid_glass_layout.dart';
 import '../widgets/sort_dialog.dart';
 import '../widgets/site_switcher_sheet.dart';
+import '../widgets/sleep_radio_sheet.dart';
 import '../widgets/works_filter_sheet.dart';
 import '../widgets/works_grid_view.dart';
 import 'search_screen.dart';
-import 'work_detail_screen.dart';
 
 class WorksScreen extends ConsumerStatefulWidget {
   const WorksScreen({super.key});
@@ -42,7 +38,6 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
   };
 
   int _slideDirection = 0;
-  bool _pickingRandom = false;
   final Map<DisplayMode, double> _scrollPositions = {
     for (final mode in DisplayMode.values) mode: 0.0,
   };
@@ -68,36 +63,6 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
       controller.dispose();
     }
     super.dispose();
-  }
-
-  Future<void> _openRandomWork() async {
-    if (_pickingRandom) return;
-    setState(() => _pickingRandom = true);
-    try {
-      final api = ref.read(kikoeruApiServiceProvider);
-      final resp = await api.getWorks(
-        page: 1,
-        pageSize: 20,
-        order: SortOrder.randomSeed.value,
-      );
-      final rawList = resp['works'] as List<dynamic>? ?? const [];
-      if (rawList.isEmpty) {
-        if (mounted) SnackBarUtil.showWarning(context, '未找到可随机播放的作品');
-        return;
-      }
-      final picked = rawList[Random().nextInt(rawList.length)];
-      final work = Work.fromJson(Map<String, dynamic>.from(picked as Map));
-      if (!mounted) return;
-      await Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => WorkDetailScreen(work: work)));
-    } catch (e) {
-      if (mounted) {
-        SnackBarUtil.showError(context, '随心听加载失败: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _pickingRandom = false);
-    }
   }
 
   void _showSortDialog(BuildContext context) {
@@ -301,11 +266,9 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                     _headerIconButton(
                       p,
                       tooltip: '随心听',
-                      icon: _pickingRandom
-                          ? Icons.hourglass_top_rounded
-                          : Icons.shuffle_rounded,
+                      icon: Icons.shuffle_rounded,
                       accentColor: p.accent,
-                      onTap: _openRandomWork,
+                      onTap: () => SleepRadioSheet.show(context),
                     ),
                     _headerIconButton(
                       p,

@@ -7,7 +7,9 @@ import '../models/llm_api_protocol.dart';
 import '../providers/settings_provider.dart';
 import '../services/llm_translator.dart';
 import '../services/translation_service.dart';
+import '../utils/kiko_next_palette.dart';
 import '../widgets/settings_section.dart';
+import '../widgets/studio_menu.dart';
 
 class LLMSettingsScreen extends ConsumerStatefulWidget {
   const LLMSettingsScreen({super.key});
@@ -293,7 +295,46 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    if (_apiKeyController.text.isEmpty)
+                    if (_apiKeyController.text.trim().isEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: context.kikoPalette.orange.withValues(
+                            alpha: 0.12,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: context.kikoPalette.orange.withValues(
+                              alpha: 0.35,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.info_outline_rounded,
+                              size: 18,
+                              color: context.kikoPalette.orange,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '尚未配置 API Key，随听随译、字幕精校与 AI 剧情章节需要有效密钥。',
+                                style: TextStyle(
+                                  color: context.kikoPalette.text,
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
                       TextButton.icon(
                         icon: const Icon(Icons.bolt),
                         label: const Text('使用 DeepSeek 快速配置'),
@@ -307,6 +348,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                           });
                         },
                       ),
+                    ],
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: _apiKeyController,
@@ -367,25 +409,20 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                           },
                         ),
                         const SizedBox(height: 16),
-                        DropdownButtonFormField<LLMApiProtocol>(
-                          key: ValueKey(_apiProtocol),
-                          initialValue: _apiProtocol,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: S.of(context).apiProtocol,
-                            border: const OutlineInputBorder(),
-                          ),
-                          items: [
+                        StudioSelectField<LLMApiProtocol>(
+                          label: S.of(context).apiProtocol,
+                          sheetSubtitle: '选择与当前大模型服务匹配的接口协议',
+                          value: _apiProtocol,
+                          options: [
                             for (final protocol in LLMApiProtocol.values)
-                              DropdownMenuItem(
+                              StudioOptionItem(
                                 value: protocol,
-                                child: Text(_protocolLabel(context, protocol)),
+                                title: _protocolLabel(context, protocol),
+                                icon: Icons.api_rounded,
                               ),
                           ],
                           onChanged: (protocol) {
-                            if (protocol == null || protocol == _apiProtocol) {
-                              return;
-                            }
+                            if (protocol == _apiProtocol) return;
                             setState(() => _apiProtocol = protocol);
                             _dirtyFields.add(_protocolField);
                             _scheduleSave();
@@ -427,24 +464,20 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        DropdownButtonFormField<LLMThinkingEffort>(
-                          key: ValueKey(_thinkingEffort),
-                          initialValue: _thinkingEffort,
-                          decoration: const InputDecoration(
-                            labelText: '思考强度',
-                            border: OutlineInputBorder(),
-                          ),
-                          items: [
+                        StudioSelectField<LLMThinkingEffort>(
+                          label: '思考强度',
+                          sheetSubtitle: '控制推理模型的思考深度与响应耗时',
+                          value: _thinkingEffort,
+                          options: [
                             for (final effort in LLMThinkingEffort.values)
-                              DropdownMenuItem(
+                              StudioOptionItem(
                                 value: effort,
-                                child: Text(effort.label),
+                                title: effort.label,
+                                icon: Icons.psychology_outlined,
                               ),
                           ],
                           onChanged: (effort) {
-                            if (effort == null || effort == _thinkingEffort) {
-                              return;
-                            }
+                            if (effort == _thinkingEffort) return;
                             setState(() => _thinkingEffort = effort);
                             _dirtyFields.add(_thinkingEffortField);
                             _scheduleSave();

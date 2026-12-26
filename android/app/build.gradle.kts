@@ -28,10 +28,10 @@ android {
 
     defaultConfig {
         applicationId = "com.kikonext.app"
-        minSdk = 33
+        minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.1"
+        versionCode = 6
+        versionName = "0.2.2"
         ndk.abiFilters += listOf("arm64-v8a")
     }
 
@@ -40,11 +40,13 @@ android {
     productFlavors {
         create("snapdragon") {
             dimension = "runtime"
+            minSdk = 33
             buildConfigField("boolean", "CPU_ONLY", "false")
             buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b12470 \\u00b7 Snapdragon arm64\"")
         }
         create("cpu") {
             dimension = "runtime"
+            minSdk = 29
             versionNameSuffix = "-cpu"
             buildConfigField("boolean", "CPU_ONLY", "true")
             buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b12470 \\u00b7 ARM64 CPU\"")

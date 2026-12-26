@@ -5,6 +5,7 @@ import '../providers/auth_provider.dart';
 import '../utils/work_cover_prefetch.dart';
 import '../utils/scroll_optimization.dart';
 import '../widgets/history_work_card.dart';
+import '../widgets/listening_footprint_card.dart';
 import '../widgets/virtualized_sliver_collection.dart';
 import '../../l10n/app_localizations.dart';
 import '../widgets/confirmation_dialog.dart';
@@ -63,6 +64,13 @@ class HistoryScreen extends ConsumerWidget {
         sliversBefore: [
           if (topInset > 0)
             SliverToBoxAdapter(child: SizedBox(height: topInset)),
+          if (history.isNotEmpty)
+            SliverToBoxAdapter(
+              child: ListeningFootprintCard(
+                records: history,
+                totalCount: historyState.totalCount,
+              ),
+            ),
         ],
         onPrefetch: (records) => prefetchWorkCovers(
           context,

@@ -17,6 +17,9 @@ import '../services/work_audio_collector.dart';
 import '../utils/file_tree_utils.dart';
 import '../widgets/subtitle_polish_dialog.dart';
 import '../widgets/whole_work_asr_sheet.dart';
+import '../widgets/studio_menu.dart';
+import '../widgets/work_notes_sheet.dart';
+import '../providers/work_notes_provider.dart';
 import '../services/download_service.dart';
 import '../services/downloaded_file_state_scanner.dart';
 import '../widgets/add_to_playlist_dialog.dart';
@@ -581,6 +584,12 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
               onSelected: (value) {
                 if (value == 'work_asr' || value == 'work_polish') {
                   _openWorkSubtitleAction(work, polish: value == 'work_polish');
+                } else if (value == 'private_note') {
+                  WorkNotesSheet.show(
+                    context,
+                    workId: work.id,
+                    workTitle: work.title,
+                  );
                 } else if (value == 'copy_id') {
                   _copyToClipboard(
                     widget.work.displayId,
@@ -591,17 +600,42 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(value: 'work_asr', child: Text('整部作品听写')),
+                const PopupMenuItem(
+                  value: 'work_asr',
+                  child: StudioMenuRow(
+                    icon: Icons.graphic_eq_rounded,
+                    label: '整部作品听写',
+                  ),
+                ),
                 const PopupMenuItem(
                   value: 'work_polish',
-                  child: Text('整部作品 AI 汉化'),
+                  child: StudioMenuRow(
+                    icon: Icons.auto_awesome_rounded,
+                    label: '整部作品 AI 汉化',
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'private_note',
+                  child: StudioMenuRow(
+                    icon: Icons.edit_note_rounded,
+                    label: '私密笔记与时间戳',
+                  ),
                 ),
                 PopupMenuItem(
                   value: 'copy_id',
-                  child: Text('复制 ${widget.work.displayId}'),
+                  child: StudioMenuRow(
+                    icon: Icons.copy_rounded,
+                    label: '复制 ${widget.work.displayId}',
+                  ),
                 ),
                 if (work.sourceUrl != null)
-                  const PopupMenuItem(value: 'source', child: Text('打开原始链接')),
+                  const PopupMenuItem(
+                    value: 'source',
+                    child: StudioMenuRow(
+                      icon: Icons.open_in_new_rounded,
+                      label: '打开原始链接',
+                    ),
+                  ),
               ],
             ),
           ],
@@ -698,7 +732,9 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                       ),
                     ),
                     if (displaySettings.showRating &&
-                        work.rateAverage != null) ...[
+                        work.rateAverage != null &&
+                        (work.rateAverage! > 0 ||
+                            (work.rateCount ?? 0) > 0)) ...[
                       const SizedBox(height: 6),
                       GestureDetector(
                         onTap: () => _showRatingDetailDialog(work),
@@ -785,6 +821,77 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
           WorkDetailErrorBanner(
             message: _errorMessage,
             onRetry: _loadWorkDetail,
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final note = ref.watch(workNotesProvider)[work.id];
+              final hasNote = note != null && !note.isEmpty;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => WorkNotesSheet.show(
+                    context,
+                    workId: work.id,
+                    workTitle: work.title,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hasNote
+                          ? p.accent.withValues(alpha: 0.10)
+                          : p.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: hasNote
+                            ? p.accent.withValues(alpha: 0.35)
+                            : p.border,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.edit_note_rounded,
+                          size: 18,
+                          color: hasNote ? p.accent : p.muted,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hasNote
+                                ? [
+                                    if (note.tags.isNotEmpty)
+                                      note.tags.map((t) => '#$t').join(' '),
+                                    if (note.memo.isNotEmpty) note.memo,
+                                    if (note.bookmarks.isNotEmpty)
+                                      '${note.bookmarks.length} 个时间戳',
+                                  ].join(' · ')
+                                : '添加本机私密笔记 / 高能时间戳',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: hasNote ? p.text : p.muted,
+                              fontSize: 12.5,
+                              fontWeight: hasNote
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 18,
+                          color: p.dim,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
 
           // Horizontal Primary Action Ribbon (original KikoNext Studio style)

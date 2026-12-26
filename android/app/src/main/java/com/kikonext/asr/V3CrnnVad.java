@@ -29,8 +29,13 @@ final class V3CrnnVad implements AutoCloseable {
     private float[] hState = null;
 
     static V3CrnnVad fromAssets(AssetManager assets) throws IOException, OrtException {
-        try (var input = assets.open(ASSET)) {
-            return new V3CrnnVad(input.readAllBytes());
+        try (var input = assets.open(ASSET);
+             var out = new java.io.ByteArrayOutputStream()) {
+            byte[] buffer = new byte[16 * 1024];
+            for (int n; (n = input.read(buffer)) != -1;) {
+                out.write(buffer, 0, n);
+            }
+            return new V3CrnnVad(out.toByteArray());
         }
     }
 

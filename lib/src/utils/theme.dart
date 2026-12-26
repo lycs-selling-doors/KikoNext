@@ -341,8 +341,25 @@ class AppTheme {
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         backgroundColor: palette.surface,
+        dragHandleColor: palette.dim.withValues(alpha: 0.45),
+        dragHandleSize: const Size(36, 4),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: palette.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shadowColor: Colors.black.withValues(alpha: 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: palette.border, width: 1),
+        ),
+        textStyle: TextStyle(
+          color: palette.text,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
         ),
       ),
       listTileTheme: ListTileThemeData(
@@ -528,8 +545,25 @@ class AppTheme {
         elevation: 0,
         surfaceTintColor: Colors.transparent,
         backgroundColor: palette.surface,
+        dragHandleColor: palette.dim.withValues(alpha: 0.45),
+        dragHandleSize: const Size(36, 4),
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: palette.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shadowColor: Colors.black.withValues(alpha: 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: palette.border, width: 1),
+        ),
+        textStyle: TextStyle(
+          color: palette.text,
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
         ),
       ),
       listTileTheme: ListTileThemeData(

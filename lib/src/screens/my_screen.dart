@@ -369,7 +369,7 @@ class _MyScreenState extends ConsumerState<MyScreen>
                   ),
                   child: FloatingToolbarSurface(
                     child: SizedBox(
-                      height: 40,
+                      height: 46,
                       child: TabBar(
                         controller: _tabController,
                         isScrollable: true,

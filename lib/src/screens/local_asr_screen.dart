@@ -13,6 +13,7 @@ import '../utils/kiko_next_palette.dart';
 import '../widgets/subtitle_polish_dialog.dart';
 import '../utils/snackbar_util.dart';
 import '../widgets/kiko_next_brand.dart';
+import '../widgets/studio_menu.dart';
 
 class LocalAsrScreen extends ConsumerStatefulWidget {
   const LocalAsrScreen({
@@ -107,22 +108,16 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
             itemBuilder: (context) => const [
               PopupMenuItem<String>(
                 value: 'logs',
-                child: Row(
-                  children: [
-                    Icon(Icons.receipt_long_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('运行日志'),
-                  ],
+                child: StudioMenuRow(
+                  icon: Icons.receipt_long_outlined,
+                  label: '运行日志',
                 ),
               ),
               PopupMenuItem<String>(
                 value: 'expert_settings',
-                child: Row(
-                  children: [
-                    Icon(Icons.tune_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Text('推理高级设置'),
-                  ],
+                child: StudioMenuRow(
+                  icon: Icons.tune_outlined,
+                  label: '推理高级设置',
                 ),
               ),
             ],
@@ -396,10 +391,53 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 ],
               ),
             ),
-          for (final job in state.jobs) ...[
-            _buildJobCard(p, state, job),
-            const SizedBox(height: 10),
-          ],
+          ...(() {
+            final ordered = LocalAsrJob.sortForDisplay(state.jobs);
+            final activeJobs = ordered
+                .where((job) => job.isActive || job.isPaused)
+                .toList();
+            final historyJobs = ordered
+                .where((job) => !job.isActive && !job.isPaused)
+                .toList();
+            return [
+              if (activeJobs.isNotEmpty) ...[
+                if (historyJobs.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 8),
+                    child: Text(
+                      '正在处理与待处理 (${activeJobs.length})',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                for (final job in activeJobs) ...[
+                  _buildJobCard(p, state, job),
+                  const SizedBox(height: 10),
+                ],
+              ],
+              if (historyJobs.isNotEmpty) ...[
+                if (activeJobs.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 8),
+                    child: Text(
+                      '历史任务 (${historyJobs.length})',
+                      style: TextStyle(
+                        color: p.dim,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                for (final job in historyJobs) ...[
+                  _buildJobCard(p, state, job),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            ];
+          })(),
         ],
       ],
     );
@@ -1674,7 +1712,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                                       '轻量 · 日语对白与耳语',
                                     'transcribe2-nano-galgame' => '离线模型包',
                                     'qwen3-asr-0.6b-ja-anime-galgame-q8_0' =>
-                                      '日语对白 · 支持硬件加速',
+                                      state.runtimeInfo.cpuOnly
+                                          ? '日语对白 · CPU 多指令集加速'
+                                          : '日语对白 · 支持硬件加速',
                                     _ => entry.format.toUpperCase(),
                                   },
                                   style: TextStyle(
@@ -1821,8 +1861,15 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
               ),
               TextButton.icon(
                 onPressed: state.logs.isEmpty ? null : notifier.clearLogs,
-                icon: Icon(Icons.delete_sweep, size: 15, color: p.red),
-                label: Text('清空', style: TextStyle(color: p.red)),
+                icon: Icon(
+                  Icons.delete_sweep,
+                  size: 15,
+                  color: state.logs.isEmpty ? p.dim : p.red,
+                ),
+                label: Text(
+                  '清空',
+                  style: TextStyle(color: state.logs.isEmpty ? p.dim : p.red),
+                ),
               ),
             ],
           ),
@@ -1906,9 +1953,9 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
                 ),
                 Text(
                   '${file.name} · $mb MB',
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.dim, fontSize: 11),
+                  style: TextStyle(color: p.dim, fontSize: 11, height: 1.3),
                 ),
               ],
             ),

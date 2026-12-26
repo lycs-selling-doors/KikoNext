@@ -888,7 +888,14 @@ final class AsrModelManager {
     static boolean hasGgufHeader(File candidate) throws IOException {
         if (candidate.length() <= 1024) return false;
         try (var in = Files.newInputStream(candidate.toPath())) {
-            return java.util.Arrays.equals(in.readNBytes(4), new byte[]{'G', 'G', 'U', 'F'});
+            byte[] header = new byte[4];
+            int offset = 0;
+            while (offset < header.length) {
+                int read = in.read(header, offset, header.length - offset);
+                if (read < 0) return false;
+                offset += read;
+            }
+            return java.util.Arrays.equals(header, new byte[]{'G', 'G', 'U', 'F'});
         }
     }
 

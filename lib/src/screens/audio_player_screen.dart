@@ -13,6 +13,7 @@ import '../../l10n/app_localizations.dart';
 import '../models/audio_gain_settings.dart';
 import '../models/audio_track.dart';
 import '../models/local_asr_models.dart';
+import '../models/story_chapter.dart';
 import '../models/work.dart';
 import '../providers/audio_provider.dart';
 import '../providers/auth_provider.dart';
@@ -21,12 +22,12 @@ import '../providers/local_asr_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../providers/live_subtitle_provider.dart';
 import '../providers/settings_provider.dart';
+import '../providers/story_chapter_provider.dart';
+import '../services/story_chapter_service.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/snackbar_util.dart';
-import '../utils/string_utils.dart';
 import '../utils/system_ui_style.dart';
 import '../utils/local_file_url.dart';
-import '../widgets/confirmation_dialog.dart';
 import '../widgets/player/lyric_display_widget.dart';
 import '../widgets/player/live_setup_sheet.dart';
 import '../widgets/player/live_controls.dart';
@@ -36,8 +37,13 @@ import '../widgets/player/player_cover_widget.dart';
 import '../widgets/player/playlist_dialog.dart';
 import '../widgets/player/sleep_timer_dialog.dart';
 import '../widgets/player/smart_sleep_ambient.dart';
+import '../widgets/player/story_chapters_sheet.dart';
+import '../widgets/player/story_timeline_seekbar.dart';
+import '../widgets/studio_menu.dart';
 import '../widgets/subtitle_adjustment_dialog.dart';
 import '../widgets/subtitle_polish_dialog.dart';
+import '../widgets/work_notes_sheet.dart';
+import 'llm_settings_screen.dart';
 import 'local_asr_screen.dart';
 import 'work_detail_screen.dart';
 
@@ -50,11 +56,11 @@ class AudioPlayerScreen extends ConsumerStatefulWidget {
 }
 
 class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
-  static const _lyricTranslationConfirmKey = 'lyric_translation_confirmed_once';
   static final _artworkColorCache = <String, ({Color accent, Color wash})>{};
 
   String? _extractedCoverKey;
   ({Color accent, Color wash})? _artworkColors;
+  String? _timelineTrackKey;
   bool _isSeekingManually = false;
   double _seekValue = 0.0;
   int? _currentWorkId;
@@ -231,28 +237,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     });
   }
 
-  Future<bool> _confirmLyricTranslationIfNeeded(BuildContext context) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(_lyricTranslationConfirmKey) ?? false) {
-      return true;
-    }
-    if (!context.mounted) return false;
-
-    final confirmed = await showCommonConfirmationDialog(
-      context: context,
-      title: S.of(context).translateLyrics,
-      content: Text(S.of(context).lyricTranslationConfirmMessage),
-      confirmLabel: S.of(context).confirm,
-      variant: ConfirmationDialogVariant.warning,
-    );
-
-    if (confirmed) {
-      await prefs.setBool(_lyricTranslationConfirmKey, true);
-      return true;
-    }
-    return false;
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.kikoPalette;
@@ -293,7 +277,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     if (_isLyricLocked) {
       return Scaffold(
         backgroundColor: p.bg,
-        body: _buildPortraitLyricView(effectivePalette),
+        body: _buildPortraitLyricView(effectivePalette, track),
       );
     }
 
@@ -354,61 +338,70 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       elevation: 0,
       scrolledUnderElevation: 0,
       systemOverlayStyle: systemOverlayStyle,
-      centerTitle: true,
-      leading: IconButton(
-        icon: Icon(Icons.keyboard_arrow_down, color: p.text, size: 28),
-        onPressed: () => Navigator.of(context).pop(),
-      ),
+      automaticallyImplyLeading: false,
+      titleSpacing: 0,
       title: SizedBox(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        height: kToolbarHeight,
+        child: Stack(
+          alignment: Alignment.center,
           children: [
-            _stageModeButton(
-              p,
-              label: '封面',
-              selected: !_showLyricView,
-              onTap: () => setState(() => _showLyricView = false),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: IconButton(
+                  icon: Icon(
+                    Icons.keyboard_arrow_down,
+                    color: p.text,
+                    size: 28,
+                  ),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+              ),
             ),
-            const SizedBox(width: 2),
-            _stageModeButton(
-              p,
-              label: '字幕',
-              selected: _showLyricView,
-              onTap: () => setState(() => _showLyricView = true),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _stageModeButton(
+                  p,
+                  label: '封面',
+                  selected: !_showLyricView,
+                  onTap: () => setState(() => _showLyricView = false),
+                ),
+                const SizedBox(width: 2),
+                _stageModeButton(
+                  p,
+                  label: '字幕',
+                  selected: _showLyricView,
+                  onTap: () => setState(() => _showLyricView = true),
+                ),
+              ],
             ),
+            if (_showLyricView)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    final track = ref.watch(currentTrackProvider).valueOrNull;
+                    if (track == null) return const SizedBox.shrink();
+                    final trackJob = ref
+                        .watch(localAsrProvider)
+                        .jobForTrack(track);
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: _buildSubtitlePageAsrButton(
+                        p,
+                        track,
+                        trackJob,
+                        compact: true,
+                      ),
+                    );
+                  },
+                ),
+              ),
           ],
         ),
       ),
-      actions: [
-        Consumer(
-          builder: (context, ref, _) {
-            final lyricState = ref.watch(playerLyricsProvider);
-            final hasLyrics =
-                lyricState.lyrics.isNotEmpty && !lyricState.isLoading;
-            if (!hasLyrics || !_showLyricView) {
-              return const SizedBox.shrink();
-            }
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: Icon(Icons.fullscreen, color: p.muted, size: 20),
-                  onPressed: _enterLyricFullscreen,
-                  tooltip: S.of(context).fullscreenLyrics,
-                ),
-                if (ref.watch(displayedLiveRowsProvider) == null)
-                  _buildLyricTranslateAppBarButton(context, p),
-              ],
-            );
-          },
-        ),
-        IconButton(
-          icon: Icon(Icons.queue_music, color: p.muted, size: 21),
-          onPressed: () => PlaylistDialog.show(context),
-          tooltip: S.of(context).playlistTitle,
-        ),
-      ],
-      automaticallyImplyLeading: false,
     );
   }
 
@@ -462,8 +455,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
               track.workId,
               track.artworkUrl,
             );
-            final asrState = ref.watch(localAsrProvider);
-            final trackJob = asrState.jobForTrack(track);
 
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
@@ -475,7 +466,7 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                     onTap: () => SleepTimerDialog.show(context),
                   ),
                   if (_showLyricView)
-                    Expanded(child: _buildPortraitLyricView(p))
+                    Expanded(child: _buildPortraitLyricView(p, track))
                   else ...[
                     Expanded(
                       child: Center(
@@ -551,50 +542,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                           ],
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: trackJob != null
-                          ? _buildInlineAsrPill(p, trackJob)
-                          : InkWell(
-                              onTap: () => _handleLocalAsrAction(
-                                context,
-                                track,
-                                trackJob,
-                              ),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: p.surface,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: p.border, width: 1),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.graphic_eq,
-                                      size: 14,
-                                      color: p.accent,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      '本地 AI 听写字幕',
-                                      style: TextStyle(
-                                        color: p.muted,
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -699,17 +646,35 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                   child: Consumer(
                     builder: (context, ref, _) {
                       final lyricState = ref.watch(playerLyricsProvider);
+                      final trackJob = ref
+                          .watch(localAsrProvider)
+                          .jobForTrack(track);
                       if (lyricState.lyrics.isEmpty) {
-                        return Center(
-                          child: Text(
-                            ref.watch(liveSubtitleProvider)?.status ??
-                                S.of(context).noSubtitlesAvailable,
-                            style: TextStyle(color: p.muted),
-                          ),
-                        );
+                        final live = ref.watch(liveSubtitleProvider);
+                        if (live != null || lyricState.isLoading) {
+                          return Center(
+                            child: Text(
+                              live?.status ?? '正在载入字幕',
+                              style: TextStyle(color: p.muted),
+                            ),
+                          );
+                        }
+                        return _buildEmptySubtitlePrompt(p, track, trackJob);
                       }
-                      return FullLyricDisplay(
-                        seekingPosition: _seekingPosition,
+                      return Stack(
+                        children: [
+                          FullLyricDisplay(seekingPosition: _seekingPosition),
+                          Positioned(
+                            top: 10,
+                            right: 12,
+                            child: _buildSubtitlePageAsrButton(
+                              p,
+                              track,
+                              trackJob,
+                              compact: true,
+                            ),
+                          ),
+                        ],
                       );
                     },
                   ),
@@ -751,48 +716,31 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     final timerState = ref.watch(sleepTimerProvider);
     final asrState = ref.watch(localAsrProvider);
     final trackJob = asrState.jobForTrack(track);
+    final chapterState = ref.watch(storyChapterProvider);
+    final trackKey = StoryChapterService.trackKey(track);
+    if (_timelineTrackKey != trackKey) {
+      _timelineTrackKey = trackKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(storyChapterProvider.notifier).loadForTrack(track);
+      });
+    }
+    final activeChapters = chapterState.trackKey == trackKey
+        ? chapterState.chapters
+        : const <StoryChapter>[];
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 4,
-            activeTrackColor: p.accent,
-            inactiveTrackColor: p.track,
-            thumbColor: p.accent,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-          ),
-          child: Slider(
-            value: sliderValue,
-            onChanged: _handleSeekChanged,
-            onChangeEnd: _handleSeekEnd,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                formatDuration(displayPos, padHours: false),
-                style: TextStyle(
-                  color: p.dim,
-                  fontSize: 12,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              Text(
-                formatDuration(dur, padHours: false),
-                style: TextStyle(
-                  color: p.dim,
-                  fontSize: 12,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
+        StoryTimelineSeekbar(
+          chapters: activeChapters,
+          value: sliderValue,
+          duration: dur,
+          displayPosition: displayPos,
+          isDragging: _isSeekingManually,
+          onChangeStart: _handleSeekChanged,
+          onChanged: _handleSeekChanged,
+          onChangeEnd: _handleSeekEnd,
         ),
         const SizedBox(height: 8),
 
@@ -918,82 +866,245 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     KikoNextPalette p,
     AudioTrack track,
   ) {
-    showModalBottomSheet<void>(
+    showStudioBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      backgroundColor: p.surface,
       builder: (sheet) => Consumer(
         builder: (_, ref, child) {
           final audio = ref.watch(audioPlayerControllerProvider);
           final gain = ref.watch(audioGainSettingsProvider);
           final job = ref.watch(localAsrProvider).jobForTrack(track);
+          final liveActive = ref.watch(liveSubtitleProvider) != null;
+          final chaptersCount = ref.watch(storyChapterProvider).chapters.length;
           final mode = audio.repeatMode;
+          final modeLabel = switch (mode) {
+            LoopMode.off => '顺序播放',
+            LoopMode.one => '单曲循环',
+            LoopMode.all => '列表循环',
+          };
           return SafeArea(
             top: false,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                  StudioSheetHeader(
+                    title: '播放与工具',
+                    subtitle: track.title,
+                    padding: const EdgeInsets.fromLTRB(4, 2, 0, 12),
+                  ),
+                  // Volume capsule card
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+                    decoration: BoxDecoration(
+                      color: p.surface2,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.border),
+                    ),
                     child: Row(
                       children: [
-                        Icon(Icons.volume_up_outlined, color: p.muted),
+                        Icon(
+                          Icons.volume_up_rounded,
+                          color: p.muted,
+                          size: 20,
+                        ),
                         Expanded(
-                          child: Slider(
-                            value: audio.volume.clamp(0.0, 1.0),
-                            onChanged: (v) => ref
-                                .read(audioPlayerControllerProvider.notifier)
-                                .setVolume(v),
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 4,
+                              activeTrackColor: p.accent,
+                              inactiveTrackColor: p.track,
+                              thumbColor: p.accent,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 7,
+                              ),
+                            ),
+                            child: Slider(
+                              value: audio.volume.clamp(0.0, 1.0),
+                              onChanged: (v) => ref
+                                  .read(audioPlayerControllerProvider.notifier)
+                                  .setVolume(v),
+                            ),
                           ),
                         ),
-                        Text('${(audio.volume * 100).round()}%'),
+                        SizedBox(
+                          width: 40,
+                          child: Text(
+                            '${(audio.volume * 100).round()}%',
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: p.muted,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                  ListTile(
-                    leading: Icon(
-                      mode == LoopMode.one ? Icons.repeat_one : Icons.repeat,
-                    ),
-                    title: const Text('播放顺序'),
-                    trailing: Text(switch (mode) {
-                      LoopMode.off => '顺序播放',
-                      LoopMode.one => '单曲循环',
-                      LoopMode.all => '列表循环',
-                    }),
-                    onTap: () => ref
-                        .read(audioPlayerControllerProvider.notifier)
-                        .setRepeatMode(switch (mode) {
-                          LoopMode.off => LoopMode.one,
-                          LoopMode.one => LoopMode.all,
-                          LoopMode.all => LoopMode.off,
-                        }),
+                  const SizedBox(height: 12),
+                  // Bento 2x2 Quick Tiles
+                  Row(
+                    children: [
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: mode == LoopMode.one
+                              ? Icons.repeat_one_rounded
+                              : Icons.repeat_rounded,
+                          label: '播放顺序',
+                          value: modeLabel,
+                          active: mode != LoopMode.off,
+                          onTap: () => ref
+                              .read(audioPlayerControllerProvider.notifier)
+                              .setRepeatMode(switch (mode) {
+                                LoopMode.off => LoopMode.one,
+                                LoopMode.one => LoopMode.all,
+                                LoopMode.all => LoopMode.off,
+                              }),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: Icons.tune_rounded,
+                          label: '响度调节',
+                          value: '${gain.decibels.toStringAsFixed(1)} dB',
+                          active: gain.decibels.abs() >= 0.25,
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            _showGainDialog(context, p, gain.decibels);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.tune_rounded),
-                    title: const Text('响度调节'),
-                    trailing: Text('${gain.decibels.toStringAsFixed(1)} dB'),
-                    onTap: () {
-                      Navigator.pop(sheet);
-                      _showGainDialog(context, p, gain.decibels);
-                    },
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: Icons.translate_rounded,
+                          label: '随听随译',
+                          value: liveActive ? '运行中' : '实时听写翻译',
+                          active: liveActive,
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            _toggleLive();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: Icons.auto_stories_rounded,
+                          label: '剧情时间轴',
+                          value: chaptersCount > 0
+                              ? '$chaptersCount 个章节'
+                              : 'AI 提取 / 手动打点',
+                          active: chaptersCount > 0,
+                          accentColor: p.green,
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            StoryChaptersSheet.show(context, track);
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  if (track.workId != null)
-                    ListTile(
-                      leading: const Icon(Icons.album_outlined),
-                      title: const Text('作品详情'),
-                      onTap: () {
-                        Navigator.pop(sheet);
-                        _navigateToWorkDetail(context, track.workId!);
-                      },
+                  const SizedBox(height: 12),
+                  // Grouped secondary actions
+                  Material(
+                    color: p.surface2,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: p.border),
                     ),
-                  ListTile(
-                    leading: const Icon(Icons.graphic_eq),
-                    title: const Text('本地听写'),
-                    onTap: () {
-                      Navigator.pop(sheet);
-                      _handleLocalAsrAction(context, track, job);
-                    },
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            Icons.queue_music_rounded,
+                            color: p.accent,
+                          ),
+                          title: Text(S.of(context).playlistTitle),
+                          subtitle: const Text('查看与切换当前播放队列'),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.dim,
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            PlaylistDialog.show(context);
+                          },
+                        ),
+                        Divider(height: 1, color: p.border),
+                        if (track.workId != null) ...[
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              Icons.edit_note_rounded,
+                              color: p.accent,
+                            ),
+                            title: const Text('私密笔记与时间戳'),
+                            subtitle: const Text('记录此刻亮点、雷点或助眠备注'),
+                            trailing: Icon(
+                              Icons.chevron_right_rounded,
+                              color: p.dim,
+                            ),
+                            onTap: () {
+                              Navigator.pop(sheet);
+                              WorkNotesSheet.show(
+                                context,
+                                workId: track.workId!,
+                                workTitle: track.album ?? track.title,
+                                activeTrack: track,
+                                currentPosition:
+                                    ref.read(positionProvider).valueOrNull ??
+                                    Duration.zero,
+                              );
+                            },
+                          ),
+                          Divider(height: 1, color: p.border),
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              Icons.album_outlined,
+                              color: p.muted,
+                            ),
+                            title: const Text('作品详情'),
+                            trailing: Icon(
+                              Icons.chevron_right_rounded,
+                              color: p.dim,
+                            ),
+                            onTap: () {
+                              Navigator.pop(sheet);
+                              _navigateToWorkDetail(context, track.workId!);
+                            },
+                          ),
+                          Divider(height: 1, color: p.border),
+                        ],
+                        ListTile(
+                          dense: true,
+                          leading: Icon(Icons.graphic_eq, color: p.accent),
+                          title: const Text('本地听写'),
+                          subtitle: const Text('使用 Transcribe 2 离线生成字幕'),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: p.dim,
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheet);
+                            _handleLocalAsrAction(context, track, job);
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -1123,6 +1234,141 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
       return;
     }
     if (!asr.modelStatus.installed) {
+      await ref.read(llmSettingsProvider.notifier).ensureLoaded();
+      if (!mounted) return;
+      final llmReady =
+          liveTranslationConfig(ref.read(llmSettingsProvider)) != null;
+      final action = await showStudioBottomSheet<String>(
+        context: context,
+        builder: (sheetCtx) {
+          final palette = sheetCtx.kikoPalette;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  StudioSheetHeader(
+                    title: '开启随听随译前还需准备',
+                    subtitle: '本机先离线听写日语，再调用大模型实时翻译',
+                    leading: Icon(
+                      Icons.translate_rounded,
+                      color: palette.accent,
+                      size: 20,
+                    ),
+                    padding: const EdgeInsets.fromLTRB(4, 2, 0, 12),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: palette.surface2,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: palette.border),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.radio_button_unchecked_rounded,
+                              size: 18,
+                              color: palette.orange,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '1. 离线听写模型（必需）',
+                                    style: TextStyle(
+                                      color: palette.text,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    '推荐下载或导入 Transcribe 2 Nano W8',
+                                    style: TextStyle(
+                                      color: palette.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        Divider(height: 18, color: palette.border),
+                        Row(
+                          children: [
+                            Icon(
+                              llmReady
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked_rounded,
+                              size: 18,
+                              color: llmReady ? palette.green : palette.muted,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '2. DeepSeek / LLM 密钥（译文可选）',
+                                    style: TextStyle(
+                                      color: palette.text,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    llmReady
+                                        ? '已配置，安装模型后即可双语随译'
+                                        : '未配置密钥时仍可仅出日文听写，配置后支持中译',
+                                    style: TextStyle(
+                                      color: palette.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(sheetCtx, 'model'),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: const Text('去安装听写模型'),
+                  ),
+                  if (!llmReady) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(sheetCtx, 'llm'),
+                      icon: const Icon(Icons.key_rounded, size: 18),
+                      label: const Text('去配置 LLM / DeepSeek 密钥'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      );
+      if (!mounted || action == null) return;
+      if (action == 'llm') {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const LLMSettingsScreen()),
+        );
+        return;
+      }
       await Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const LocalAsrScreen(initialTab: 1)),
@@ -1222,22 +1468,16 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
   }
 
   void _showSubtitleToolsSheet(BuildContext context, KikoNextPalette p) {
-    showModalBottomSheet<void>(
+    showStudioBottomSheet<void>(
       context: context,
-      backgroundColor: p.surface,
-      elevation: 0,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-        side: BorderSide(color: p.border),
-      ),
       builder: (sheetCtx) => Consumer(
         builder: (_, ref, _) {
           final isFloating = ref.watch(floatingLyricEnabledProvider);
           final dynamicColorEnabled = ref.watch(playerDynamicColorProvider);
           final lyricState = ref.watch(lyricControllerProvider);
           final live = ref.watch(liveSubtitleProvider);
+          final currentTrack = ref.watch(currentTrackProvider).valueOrNull;
+          final chaptersCount = ref.watch(storyChapterProvider).chapters.length;
           final hasLyrics =
               live == null &&
               lyricState.lyrics.isNotEmpty &&
@@ -1246,90 +1486,121 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
           return SafeArea(
             top: false,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LiveTools(
-                    onToggle: () {
-                      Navigator.pop(sheetCtx);
-                      _toggleLive();
-                    },
-                    onShow: () {
-                      Navigator.pop(sheetCtx);
-                      setState(() => _showLyricView = true);
-                    },
+                  StudioSheetHeader(
+                    title: '字幕与剧情工具',
+                    subtitle: currentTrack?.title,
+                    padding: const EdgeInsets.fromLTRB(4, 2, 0, 12),
                   ),
-                  if (searchable)
-                    ListTile(
-                      leading: Icon(
-                        Icons.search,
-                        color: searchable ? p.accent : p.dim,
-                      ),
-                      title: const Text('搜索当前字幕'),
-
-                      enabled: searchable && !lyricState.isLoading,
-                      onTap: () {
-                        Navigator.pop(sheetCtx);
-                        _searchLyrics(p);
-                      },
-                    ),
-                  if(searchable)ListTile(
-                    leading: Icon(Icons.tune, color: p.muted),
-                    title: Text(S.of(context).subtitleTimingAdjustment),
-                    onTap: () {
-                      Navigator.pop(sheetCtx);
-                      showDialog(
-                        context: context,
-                        barrierColor: Colors.transparent,
-                        builder: (_) => const SubtitleAdjustmentDialog(),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(
-                      Icons.picture_in_picture_alt,
-                      color: isFloating ? p.accent : p.muted,
-                    ),
-                    title: Text(S.of(context).floatingSubtitle),
-                    trailing: Switch(
-                      value: isFloating,
-                      onChanged: (_) {
-                        ref
-                            .read(floatingLyricEnabledProvider.notifier)
-                            .toggle();
-                        Navigator.pop(sheetCtx);
-                      },
-                    ),
-                    onTap: () {
-                      ref.read(floatingLyricEnabledProvider.notifier).toggle();
-                      Navigator.pop(sheetCtx);
-                    },
-                  ),
-                  ListTile(
-                    leading: Icon(Icons.graphic_eq, color: p.accent),
-                    title: const Text('听写任务'),
-                    onTap: () {
-                      Navigator.pop(sheetCtx);
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const LocalAsrScreen(),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: Icons.auto_stories_rounded,
+                          label: '剧情时间轴',
+                          value: chaptersCount > 0
+                              ? '$chaptersCount 个章节'
+                              : 'AI 提炼章节',
+                          active: chaptersCount > 0,
+                          accentColor: p.green,
+                          enabled: currentTrack != null,
+                          onTap: currentTrack == null
+                              ? null
+                              : () {
+                                  Navigator.pop(sheetCtx);
+                                  StoryChaptersSheet.show(
+                                    context,
+                                    currentTrack,
+                                  );
+                                },
                         ),
-                      );
-                    },
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: StudioBentoTile(
+                          icon: Icons.graphic_eq_rounded,
+                          label: '听写队列',
+                          value: '管理本地转写',
+                          onTap: () {
+                            Navigator.pop(sheetCtx);
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const LocalAsrScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  if (hasLyrics)
-                    ListTile(
-                      enabled: hasLyrics,
-                      leading: Icon(
-                        Icons.auto_awesome,
-                        color: hasLyrics ? p.accent : p.dim,
-                      ),
-                      title: const Text('精校已有字幕'),
-                      subtitle: Text(
-                        hasLyrics ? '保留时间轴，精校本地字幕或生成双语字幕' : '需先加载字幕',
-                      ),
-                      onTap: hasLyrics
-                          ? () {
+                  const SizedBox(height: 12),
+                  Material(
+                    color: p.surface2,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: p.border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        LiveTools(
+                          onToggle: () {
+                            Navigator.pop(sheetCtx);
+                            _toggleLive();
+                          },
+                          onShow: () {
+                            Navigator.pop(sheetCtx);
+                            setState(() => _showLyricView = true);
+                          },
+                        ),
+                        if (searchable) ...[
+                          Divider(height: 1, color: p.border),
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              Icons.search_rounded,
+                              color: searchable ? p.accent : p.dim,
+                            ),
+                            title: const Text('搜索当前字幕'),
+                            enabled: searchable && !lyricState.isLoading,
+                            onTap: () {
+                              Navigator.pop(sheetCtx);
+                              _searchLyrics(p);
+                            },
+                          ),
+                          Divider(height: 1, color: p.border),
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.tune_rounded, color: p.muted),
+                            title: Text(
+                              S.of(context).subtitleTimingAdjustment,
+                            ),
+                            onTap: () {
+                              Navigator.pop(sheetCtx);
+                              showDialog(
+                                context: context,
+                                barrierColor: Colors.transparent,
+                                builder: (_) =>
+                                    const SubtitleAdjustmentDialog(),
+                              );
+                            },
+                          ),
+                        ],
+                        if (hasLyrics) ...[
+                          Divider(height: 1, color: p.border),
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              Icons.auto_awesome_rounded,
+                              color: p.accent,
+                            ),
+                            title: const Text('精校已有字幕'),
+                            subtitle: const Text('保留时间轴，精校本地字幕或生成双语字幕'),
+                            onTap: () {
                               final localPath = LocalFileUrl.pathFromUrl(
                                 lyricState.lyricUrl,
                               );
@@ -1339,9 +1610,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                                     r'\.(lrc|vtt)$',
                                     caseSensitive: false,
                                   ).hasMatch(localPath);
-                              final currentTrack = ref
-                                  .read(currentTrackProvider)
-                                  .valueOrNull;
                               Navigator.pop(sheetCtx);
                               SubtitlePolishDialog.show(
                                 context,
@@ -1354,21 +1622,58 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
                                 localDirectory:
                                     currentTrack?.subtitleWorkDirPath,
                               );
-                            }
-                          : null,
+                            },
+                          ),
+                        ],
+                        Divider(height: 1, color: p.border),
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            Icons.picture_in_picture_alt_rounded,
+                            color: isFloating ? p.accent : p.muted,
+                          ),
+                          title: Text(S.of(context).floatingSubtitle),
+                          subtitle: Text(
+                            isFloating ? '已开启桌面悬浮显示' : '需授予应用悬浮窗权限',
+                            style: TextStyle(color: p.muted, fontSize: 11.5),
+                          ),
+                          trailing: Switch(
+                            value: isFloating,
+                            onChanged: (_) {
+                              ref
+                                  .read(floatingLyricEnabledProvider.notifier)
+                                  .toggle();
+                              Navigator.pop(sheetCtx);
+                            },
+                          ),
+                          onTap: () {
+                            ref
+                                .read(floatingLyricEnabledProvider.notifier)
+                                .toggle();
+                            Navigator.pop(sheetCtx);
+                          },
+                        ),
+                        Divider(height: 1, color: p.border),
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            Icons.palette_outlined,
+                            color: p.accent,
+                          ),
+                          title: const Text('封面自动选色'),
+                          trailing: Switch(
+                            value: dynamicColorEnabled,
+                            activeThumbColor: p.accent,
+                            onChanged: (_) => ref
+                                .read(playerDynamicColorProvider.notifier)
+                                .toggle(),
+                          ),
+                          onTap: () => ref
+                              .read(playerDynamicColorProvider.notifier)
+                              .toggle(),
+                        ),
+                      ],
                     ),
-                  ListTile(
-                    leading: Icon(Icons.palette_outlined, color: p.accent),
-                    title: const Text('封面自动选色'),
-                    trailing: Switch(
-                      value: dynamicColorEnabled,
-                      activeThumbColor: p.accent,
-                      onChanged: (_) => ref
-                          .read(playerDynamicColorProvider.notifier)
-                          .toggle(),
-                    ),
-                    onTap: () =>
-                        ref.read(playerDynamicColorProvider.notifier).toggle(),
                   ),
                 ],
               ),
@@ -1441,20 +1746,178 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     );
   }
 
-  Widget _buildPortraitLyricView(KikoNextPalette p) {
-    final state=ref.watch(playerLyricsProvider);
-    final live=ref.watch(liveSubtitleProvider);
-    if(state.lyrics.isEmpty && !_isLyricLocked) {
-      if(live!=null || state.isLoading) {
-        return Center(child:Text(live?.status??'正在载入字幕',style:TextStyle(color:p.muted)));
+  Widget _buildSubtitlePageAsrButton(
+    KikoNextPalette p,
+    AudioTrack? track,
+    LocalAsrJob? trackJob, {
+    bool compact = false,
+  }) {
+    if (track == null) return const SizedBox.shrink();
+    if (trackJob != null) {
+      if (!compact) return _buildInlineAsrPill(p, trackJob);
+      final color = trackJob.isCompleted
+          ? p.green
+          : (trackJob.isFailed ? p.red : p.accent);
+      final label = trackJob.isCompleted
+          ? '本地字幕'
+          : (trackJob.isFailed
+                ? '听写失败'
+                : '听写 ${(trackJob.progress * 100).round()}%');
+      return Tooltip(
+        message: trackJob.isCompleted ? '本地字幕已生成（点击管理）' : '查看本地听写进度',
+        child: Material(
+          color: color.withValues(alpha: 0.14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: color.withValues(alpha: 0.4)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const LocalAsrScreen())),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    trackJob.isCompleted
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.graphic_eq_rounded,
+                    size: 14,
+                    color: color,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Tooltip(
+      message: '本地 AI 听写字幕',
+      child: Material(
+        color: p.surface2.withValues(alpha: 0.94),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _handleLocalAsrAction(context, track, trackJob),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 12,
+              vertical: compact ? 5 : 7,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.graphic_eq_rounded,
+                  size: compact ? 14 : 15,
+                  color: p.accent,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  compact ? '本地字幕' : '本地 AI 听写字幕',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: compact ? 11.5 : 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptySubtitlePrompt(
+    KikoNextPalette p,
+    AudioTrack? track,
+    LocalAsrJob? trackJob,
+  ) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.subtitles_outlined, color: p.muted, size: 38),
+            const SizedBox(height: 12),
+            Text(
+              '这首音轨还没有字幕',
+              style: TextStyle(
+                color: p.text,
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '离线本地听写生成整轨字幕，或使用随听随译实时生成',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: p.muted, fontSize: 12.5),
+            ),
+            const SizedBox(height: 16),
+            if (trackJob != null) ...[
+              _buildInlineAsrPill(p, trackJob),
+              const SizedBox(height: 10),
+            ],
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                if (track != null && trackJob == null)
+                  FilledButton.icon(
+                    onPressed: () =>
+                        _handleLocalAsrAction(context, track, trackJob),
+                    icon: const Icon(Icons.graphic_eq_rounded, size: 18),
+                    label: const Text('本地 AI 听写字幕'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _toggleLive,
+                  icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                  label: const Text('随听随译'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortraitLyricView(KikoNextPalette p, AudioTrack? track) {
+    final state = ref.watch(playerLyricsProvider);
+    final live = ref.watch(liveSubtitleProvider);
+    final trackJob = track == null
+        ? null
+        : ref.watch(localAsrProvider).jobForTrack(track);
+    if (state.lyrics.isEmpty && !_isLyricLocked) {
+      if (live != null || state.isLoading) {
+        return Center(
+          child: Text(
+            live?.status ?? '正在载入字幕',
+            style: TextStyle(color: p.muted),
+          ),
+        );
       }
-      return Center(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        Icon(Icons.subtitles_outlined,color:p.muted,size:36),
-        const SizedBox(height:12),
-        Text('这首音轨还没有字幕',style:TextStyle(color:p.text,fontWeight:FontWeight.w600,fontSize:16)),
-        const SizedBox(height:14),
-        FilledButton.icon(onPressed:_toggleLive,icon:const Icon(Icons.auto_awesome_outlined,size:18),label:const Text('生成字幕')),
-      ])));
+      return _buildEmptySubtitlePrompt(p, track, trackJob);
     }
     if (_isLyricLocked) {
       return GestureDetector(
@@ -1505,74 +1968,6 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildLyricTranslateAppBarButton(
-    BuildContext context,
-    KikoNextPalette p,
-  ) {
-    return Consumer(
-      builder: (context, ref, _) {
-        final lyricState = ref.watch(lyricControllerProvider);
-        if (lyricState.lyrics.isEmpty || lyricState.isLoading) {
-          return const SizedBox.shrink();
-        }
-        final isTranslating = lyricState.isTranslating;
-        final isTranslated = lyricState.isTranslated;
-        final showTranslated = lyricState.showTranslated;
-
-        return IconButton(
-          onPressed: isTranslating
-              ? null
-              : () async {
-                  try {
-                    final controller = ref.read(
-                      lyricControllerProvider.notifier,
-                    );
-                    if (isTranslated) {
-                      await controller.toggleTranslation();
-                      return;
-                    }
-                    final confirmed = await _confirmLyricTranslationIfNeeded(
-                      context,
-                    );
-                    if (!confirmed) return;
-                    final savedPath = await controller
-                        .translateAndSaveCurrentLyrics();
-                    if (context.mounted) {
-                      SnackBarUtil.showInfo(
-                        context,
-                        savedPath != null
-                            ? S.of(context).savedToSubtitleLibrary
-                            : S.of(context).translatedLyricsNotSaved,
-                      );
-                    }
-                  } catch (_) {
-                    if (context.mounted) {
-                      SnackBarUtil.showError(
-                        context,
-                        S.of(context).lyricTranslationFailed,
-                      );
-                    }
-                  }
-                },
-          icon: isTranslating
-              ? SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: p.accent,
-                  ),
-                )
-              : Icon(
-                  Icons.translate,
-                  color: (isTranslated && showTranslated) ? p.accent : p.muted,
-                  size: 20,
-                ),
-        );
-      },
     );
   }
 

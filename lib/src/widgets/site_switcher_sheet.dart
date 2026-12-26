@@ -12,17 +12,14 @@ import '../screens/login_screen.dart';
 import '../services/account_database.dart';
 import '../utils/server_utils.dart';
 import '../utils/snackbar_util.dart';
+import 'studio_menu.dart';
 
 class SiteSwitcherSheet extends ConsumerStatefulWidget {
   const SiteSwitcherSheet({super.key});
 
   static Future<void> show(BuildContext context) async {
-    await showModalBottomSheet<void>(
+    await showStudioBottomSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      isDismissible: false,
-      enableDrag: false,
       builder: (_) => const SiteSwitcherSheet(),
     );
   }
