@@ -22,7 +22,7 @@ import java.util.Map;
 public final class PlamoGlossary {
     public static final String ASSET_PATH = "plamo/plamo_08b_v2_glossary.json";
     public static final String EXPECTED_SHA256 =
-            "8eb495f9ed9420abaf8039b4039eac05f6b1a45c2d42e8f9c483f512530605e9";
+            "f8266ee80272ea7fad31943a8fcb847ae31e4263be95f2a888af80f781c1dcc9";
     public static final int DEFAULT_MAX_TERMS = 3;
 
     public record Term(String ja, String zh) {
@@ -85,8 +85,8 @@ public final class PlamoGlossary {
     }
 
     static PlamoGlossary fromBytes(byte[] bytes) throws IOException {
-        String hash = sha256Hex(bytes);
-        String text = new String(bytes, StandardCharsets.UTF_8);
+        String text = new String(bytes, StandardCharsets.UTF_8).replace("\r\n", "\n");
+        String hash = sha256Hex(text.getBytes(StandardCharsets.UTF_8));
         try {
             JSONObject root = new JSONObject(text);
             String version = root.optString("version", "unknown");

@@ -1,3 +1,4 @@
 # Android checks these resources byte-for-byte before enabling Nano.
 android/app/src/main/assets/nano/tokens.txt -text
 android/app/src/main/assets/nano/nemo128.onnx binary
+android/app/src/main/assets/plamo/plamo_08b_v2_glossary.json text eol=lf
