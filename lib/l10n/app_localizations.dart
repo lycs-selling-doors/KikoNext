@@ -378,6 +378,12 @@ abstract class S {
   /// **'LLM Translate'**
   String get translationSourceLlm;
 
+  /// No description provided for @translationSourceLocalPlamo.
+  ///
+  /// In en, this message translates to:
+  /// **'Local PLaMo 3 (Offline)'**
+  String get translationSourceLocalPlamo;
+
   /// No description provided for @progressMarked.
   ///
   /// In en, this message translates to:
@@ -3383,6 +3389,12 @@ abstract class S {
   /// In en, this message translates to:
   /// **'Requires an OpenAI-compatible API'**
   String get translationDescLlm;
+
+  /// No description provided for @translationDescLocalPlamo.
+  ///
+  /// In en, this message translates to:
+  /// **'On-device offline JA→ZH (PLaMo 3 V2 + glossary)'**
+  String get translationDescLocalPlamo;
 
   /// No description provided for @audioPassthroughDescAndroid.
   ///

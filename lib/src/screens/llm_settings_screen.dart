@@ -8,6 +8,7 @@ import '../providers/settings_provider.dart';
 import '../services/llm_translator.dart';
 import '../services/translation_service.dart';
 import '../utils/kiko_next_palette.dart';
+import '../widgets/compact_ai_controls.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/studio_menu.dart';
 
@@ -464,18 +465,8 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        StudioSelectField<LLMThinkingEffort>(
-                          label: '思考强度',
-                          sheetSubtitle: '控制推理模型的思考深度与响应耗时',
+                        ThinkingEffortSlider(
                           value: _thinkingEffort,
-                          options: [
-                            for (final effort in LLMThinkingEffort.values)
-                              StudioOptionItem(
-                                value: effort,
-                                title: effort.label,
-                                icon: Icons.psychology_outlined,
-                              ),
-                          ],
                           onChanged: (effort) {
                             if (effort == _thinkingEffort) return;
                             setState(() => _thinkingEffort = effort);

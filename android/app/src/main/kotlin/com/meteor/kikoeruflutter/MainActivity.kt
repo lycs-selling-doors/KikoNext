@@ -3,6 +3,7 @@ package com.meteor.kikoeruflutter
 import android.content.Intent
 import android.view.WindowManager
 import com.kikonext.asr.LocalAsrPlugin
+import com.kikonext.translate.LocalTranslatePlugin
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -18,6 +19,7 @@ class MainActivity : AudioServiceActivity() {
     private var audioHapticsBridge: AudioHapticsBridge? = null
     private var subtitleDirectoryPicker: SubtitleDirectoryPicker? = null
     private var localAsrPlugin: LocalAsrPlugin? = null
+    private var localTranslatePlugin: LocalTranslatePlugin? = null
     private var smartSleepPlugin: SmartSleepPlugin? = null
     private val screenAwakeChannelName = "com.meteor.kikoeruflutter/screen_awake"
     private val systemProxyChannelName = "com.meteor.kikoeruflutter/system_proxy"
@@ -43,6 +45,7 @@ class MainActivity : AudioServiceActivity() {
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
         localAsrPlugin = LocalAsrPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
+        localTranslatePlugin = LocalTranslatePlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         smartSleepPlugin = SmartSleepPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
 
         MethodChannel(
@@ -109,6 +112,9 @@ class MainActivity : AudioServiceActivity() {
         if (localAsrPlugin?.handleActivityResult(requestCode, resultCode, data) == true) {
             return
         }
+        if (localTranslatePlugin?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (subtitleDirectoryPicker?.handleActivityResult(requestCode, resultCode, data) == true) {
             return
         }
@@ -138,6 +144,8 @@ class MainActivity : AudioServiceActivity() {
         subtitleDirectoryPicker = null
         localAsrPlugin?.dispose()
         localAsrPlugin = null
+        localTranslatePlugin?.dispose()
+        localTranslatePlugin = null
         smartSleepPlugin?.dispose()
         smartSleepPlugin = null
     }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import '../models/work.dart';
 import '../utils/server_utils.dart';
+import '../utils/tag_search_matcher.dart';
 import 'cache_service.dart';
 import 'log_service.dart';
 
@@ -1104,7 +1105,11 @@ class KikoeruApiService {
 
       var keywordValue = keyword;
       var nsfw = 0;
+      var hasServerConditions = true;
       final excludes = <(String, String, Object?)>[];
+      final includedTags = <(String, Object?)>[];
+      final unresolvedIncludedTags = <String>[];
+      final keywords = <String>[];
       final circles = <(String, Object)>[];
       Object? decoded;
       try {
@@ -1115,7 +1120,7 @@ class KikoeruApiService {
 
       if (decoded is! List) {
         final conditions = <Map<String, dynamic>>[];
-        final pattern = RegExp(r'\$(-?)(tag|va|circle|age):([^$]+)\$');
+        final pattern = RegExp(r'\$(-?)(tag|va|circle|age|rate|sell):([^$]+)\$');
         final entityTypes = {'tag': 3, 'va': 2, 'circle': 4};
         final lookups = <String, Future<List<dynamic>>>{};
         for (final match in pattern.allMatches(keyword)) {
@@ -1135,8 +1140,13 @@ class KikoeruApiService {
             if (name == 'adult') nsfw = 2;
             continue;
           }
+          if (!entityTypes.containsKey(type)) continue;
 
           final id = await _customSearchEntityId(type, name, lookups);
+          if (type == 'tag') {
+            includedTags.add((name.toLowerCase(), id));
+            if (id == null) unresolvedIncludedTags.add(name);
+          }
           conditions.add({
             't': id == null ? 1 : entityTypes[type],
             'd': id ?? name,
@@ -1149,18 +1159,40 @@ class KikoeruApiService {
 
         final plainText = keyword.replaceAll(pattern, ' ').trim();
         if (plainText.isNotEmpty) {
-          final isWorkId =
-              RegExp(r'^RJ\d+$', caseSensitive: false).hasMatch(plainText);
-          conditions.add({
-            't': isWorkId ? 5 : 1,
-            'd': isWorkId ? plainText.toUpperCase() : plainText,
-            'name': plainText,
-          });
+          for (final token in plainText.split(RegExp(r'\s+'))) {
+            if (token.isEmpty) continue;
+            keywords.add(token);
+            final isWorkId =
+                RegExp(r'^RJ\d+$', caseSensitive: false).hasMatch(token);
+            conditions.add({
+              't': isWorkId ? 5 : 1,
+              'd': isWorkId ? token.toUpperCase() : token,
+              'name': token,
+            });
+          }
         }
+        hasServerConditions = conditions.isNotEmpty;
         keywordValue = jsonEncode(conditions);
       }
 
       Future<Map<String, dynamic>> fetcher(int p) async {
+        if (!hasServerConditions) {
+          final worksParams = <String, dynamic>{
+            'page': p,
+            'pageSize': 12,
+            'order': effectiveOrder,
+            'sort': sort ?? _sort,
+            'nsfw': nsfw,
+            'lyric': (subtitle ?? _subtitle) == 1 ? 'local' : '',
+            'seed': seed ?? 0,
+          };
+          final response = await _dio.get(
+            '/api/works',
+            queryParameters: worksParams,
+          );
+          final data = response.data;
+          return data is List ? {'works': data} : data as Map<String, dynamic>;
+        }
         final queryParams = <String, dynamic>{
           'keyword': keywordValue,
           'page': p,
@@ -1181,7 +1213,11 @@ class KikoeruApiService {
         return data is List ? {'works': data} : data as Map<String, dynamic>;
       }
 
-      if (excludes.isEmpty && circles.isEmpty) {
+      final needsClientFilter = excludes.isNotEmpty ||
+          circles.isNotEmpty ||
+          unresolvedIncludedTags.isNotEmpty ||
+          (keywords.isNotEmpty && includedTags.isNotEmpty);
+      if (!needsClientFilter) {
         return await _fetchCombinedPages(
             page: page, pageSize: pageSize, fetcher: fetcher);
       }
@@ -1193,8 +1229,11 @@ class KikoeruApiService {
         (work) =>
             !excludes.any((filter) => _matchesSearchEntity(
                 work, filter.$1, filter.$2, id: filter.$3)) &&
+            includedTags.every((tag) =>
+                _matchesSearchEntity(work, 'tag', tag.$1, id: tag.$2)) &&
             circles.every((circle) =>
-                _matchesSearchEntity(work, 'circle', circle.$1, id: circle.$2)),
+                _matchesSearchEntity(work, 'circle', circle.$1, id: circle.$2)) &&
+            keywords.every((token) => _matchesRawWorkKeyword(work, token)),
       );
     } catch (e) {
       throw KikoeruApiException('Failed to search works', e);
@@ -1215,8 +1254,16 @@ class KikoeruApiService {
                 _ => getAllCircles(),
               });
       for (final entry in entries.whereType<Map>()) {
-        if (entry['name']?.toString().trim().toLowerCase() ==
-            name.toLowerCase()) {
+        final entryName = entry['name']?.toString().trim() ?? '';
+        if (entryName.toLowerCase() == name.toLowerCase()) {
+          return entry['id'];
+        }
+        if (type == 'tag' &&
+            TagSearchMatcher.tagMatchesTarget(
+              tagName: entryName,
+              tagId: entry['id'],
+              targetName: name,
+            )) {
           return entry['id'];
         }
       }
@@ -1237,6 +1284,14 @@ class KikoeruApiService {
     bool matches(dynamic entry) {
       final label = entry is Map ? entry['name'] : entry;
       final entityId = entry is Map ? entry['id'] : entry;
+      if (type == 'tag') {
+        return TagSearchMatcher.tagMatchesTarget(
+          tagName: label?.toString() ?? '',
+          tagId: entityId,
+          targetName: name,
+          targetId: id,
+        );
+      }
       return label?.toString().trim().toLowerCase() == name ||
           entityId?.toString().toLowerCase() == name ||
           (id != null && entityId?.toString() == id.toString());
@@ -1249,6 +1304,40 @@ class KikoeruApiService {
     }
     final entries = work[type == 'tag' ? 'tags' : 'vas'];
     return entries is List && entries.any(matches);
+  }
+
+  static bool _matchesRawWorkKeyword(dynamic work, String token) {
+    if (work is! Map) return false;
+    final query = token.trim().toLowerCase();
+    if (query.isEmpty) return true;
+    final title = work['title']?.toString().toLowerCase() ?? '';
+    if (title.contains(query)) return true;
+    final circle = work['name']?.toString().toLowerCase() ?? '';
+    if (circle.contains(query)) return true;
+    final idStr = work['id']?.toString().toLowerCase() ?? '';
+    if (idStr.isNotEmpty && (idStr == query || 'rj$idStr' == query)) return true;
+    final vas = work['vas'];
+    if (vas is List &&
+        vas.any((va) {
+          final vaName =
+              (va is Map ? va['name'] : va)?.toString().toLowerCase() ?? '';
+          return vaName.contains(query);
+        })) {
+      return true;
+    }
+    final tags = work['tags'];
+    if (tags is List &&
+        tags.any((tag) {
+          final tagName = (tag is Map ? tag['name'] : tag)?.toString() ?? '';
+          final tagId = tag is Map ? int.tryParse('${tag['id']}') : null;
+          return TagSearchMatcher.aliasesFor(
+            tagName,
+            id: tagId,
+          ).any((alias) => alias.contains(query));
+        })) {
+      return true;
+    }
+    return false;
   }
 
   Future<Map<String, dynamic>> _fetchFilteredSearchPage(

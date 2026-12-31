@@ -9,7 +9,18 @@ import '../models/lyric/lyric_line.dart';
 import '../models/lyric/parsers/lrc_lyric_parser.dart';
 import '../providers/settings_provider.dart';
 import 'llm_translator.dart';
+import 'local_translate_service.dart';
 import 'script_attachment.dart';
+
+enum SubtitlePolishEngine {
+  cloudLlm('云端 LLM API', '支持日语精校、参考台本与整轨上下文'),
+  localPlamo('本地 PLaMo 3（离线）', '端侧离线日→中直译/双语，内置 557 条术语库');
+
+  const SubtitlePolishEngine(this.label, this.description);
+
+  final String label;
+  final String description;
+}
 
 enum SubtitlePolishMode {
   polishJa('日语听写精校', '修正 ASR 同音错字、补全标点与语气，保留自然日语表达'),
@@ -114,7 +125,12 @@ typedef _WorkBatch = ({List<_WorkCue> cues, String payload});
 typedef _TrackBatch = ({int start, int end, String payload});
 
 class SubtitlePolishService {
-  SubtitlePolishService({Dio? dio, this._llmCaller}) : _dio = dio ?? Dio();
+  SubtitlePolishService({
+    Dio? dio,
+    this._llmCaller,
+    LocalTranslateService? localTranslate,
+  }) : _dio = dio ?? Dio(),
+       _localTranslate = localTranslate ?? LocalTranslateService.instance;
 
   static const _chunkSize = 25;
   static const _trackCharLimit = 12000;
@@ -133,6 +149,7 @@ class SubtitlePolishService {
 
   final Dio _dio;
   final Future<String> Function(String prompt, String text)? _llmCaller;
+  final LocalTranslateService _localTranslate;
 
   Future<SubtitlePolishConfigStatus> loadConfigStatus() async {
     final prefs = await SharedPreferences.getInstance();
@@ -351,6 +368,7 @@ class SubtitlePolishService {
   Future<SubtitlePolishResult> polishLines({
     required List<LyricLine> lines,
     required SubtitlePolishMode mode,
+    SubtitlePolishEngine engine = SubtitlePolishEngine.cloudLlm,
     SubtitlePolishScope scope = SubtitlePolishScope.chunked,
     LLMThinkingEffort? thinkingEffortOverride,
     String? contextHint,
@@ -365,6 +383,16 @@ class SubtitlePolishService {
         polishedLines: [],
         processedChunks: 0,
         totalChunks: 0,
+      );
+    }
+
+    if (engine == SubtitlePolishEngine.localPlamo) {
+      return _polishLinesWithLocalPlamo(
+        source: source,
+        mode: mode,
+        targetFilePath: targetFilePath,
+        siblingPaths: siblingPaths,
+        onProgress: onProgress,
       );
     }
 
@@ -434,6 +462,54 @@ class SubtitlePolishService {
       backupPath: backupPath,
       processedChunks: batches.length,
       totalChunks: batches.length,
+    );
+  }
+
+  Future<SubtitlePolishResult> _polishLinesWithLocalPlamo({
+    required List<LyricLine> source,
+    required SubtitlePolishMode mode,
+    String? targetFilePath,
+    List<String> siblingPaths = const [],
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (mode == SubtitlePolishMode.polishJa) {
+      throw UnsupportedError('本地 PLaMo 3 仅支持日→中双语或自然中文翻译，日语精校请切换云端 LLM');
+    }
+    final polishedLines = List<LyricLine>.of(source);
+    String? prevJa;
+    for (var i = 0; i < source.length; i++) {
+      final raw = _inlineText(source[i].text);
+      if (raw.isNotEmpty && raw != '♪ - ♪') {
+        final outcome = await _localTranslate.translate(
+          raw,
+          prevContext: prevJa,
+        );
+        final zh = outcome.text.replaceAll(_lineBreak, ' ').trim();
+        if (zh.isNotEmpty) {
+          final formatted = mode == SubtitlePolishMode.bilingualZh
+              ? '$raw\n$zh'
+              : zh;
+          polishedLines[i] = source[i].copyWith(text: formatted);
+        }
+        prevJa = raw;
+      }
+      onProgress?.call(i + 1, source.length);
+    }
+    final backupPath = targetFilePath == null
+        ? null
+        : _savePolishedFile(targetFilePath, polishedLines);
+    for (final sibling in siblingPaths) {
+      if (targetFilePath != null && p.equals(sibling, targetFilePath)) {
+        continue;
+      }
+      _savePolishedFile(sibling, polishedLines);
+    }
+    return SubtitlePolishResult(
+      polishedLines: polishedLines,
+      savedPath: targetFilePath,
+      backupPath: backupPath,
+      processedChunks: source.length,
+      totalChunks: source.length,
     );
   }
 
@@ -510,6 +586,7 @@ class SubtitlePolishService {
     required List<SubtitlePolishTrackInput> tracks,
     required SubtitlePolishMode mode,
     required SubtitlePolishScope scope,
+    SubtitlePolishEngine engine = SubtitlePolishEngine.cloudLlm,
     String? contextHint,
     ScriptAttachment? script,
     LLMThinkingEffort? thinkingEffortOverride,
@@ -525,6 +602,40 @@ class SubtitlePolishService {
           siblingPaths: track.siblingPaths,
         ),
     ];
+    if (engine == SubtitlePolishEngine.localPlamo) {
+      final totalLines = inputs.fold<int>(
+        0,
+        (sum, t) => sum + t.lines.length,
+      );
+      final results = <SubtitlePolishTrackResult>[];
+      var done = 0;
+      for (final track in inputs) {
+        final result = await _polishLinesWithLocalPlamo(
+          source: track.lines,
+          mode: mode,
+          targetFilePath: track.filePath,
+          siblingPaths: track.siblingPaths,
+          onProgress: (processed, _) {
+            onProgress?.call(done + processed, totalLines, track.trackTitle);
+          },
+        );
+        done += track.lines.length;
+        results.add(
+          SubtitlePolishTrackResult(
+            trackId: track.trackId,
+            trackTitle: track.trackTitle,
+            polishedLines: result.polishedLines,
+            savedPath: result.savedPath,
+            backupPath: result.backupPath,
+          ),
+        );
+      }
+      return SubtitlePolishWorkResult(
+        trackResults: results,
+        processedBatches: done,
+        totalBatches: totalLines,
+      );
+    }
     final hint = contextHint?.trim() ?? '';
     if (scope != SubtitlePolishScope.wholeWork) {
       final total = inputs.fold<int>(

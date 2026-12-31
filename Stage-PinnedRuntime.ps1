@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$tag = 'b12470'
+$tag = 'b13876'
 
 function Test-PinnedArchive($Path, $Digest) {
     (Test-Path -LiteralPath $Path -PathType Leaf) -and
@@ -18,11 +18,11 @@ function Stage-OneVariant {
 
     if ($TargetVariant -eq 'snapdragon') {
         $name = "llama-$tag-bin-android-arm64-snapdragon.tar.gz"
-        $expected = 'ea5c5432bace3383e987229611649a3934656af5226b269615c418857818d510'
+        $expected = '6763e02d5b2cfc8d7025ca797f60245e9b39d9ac99597e0c14d14f8ee0e23da4'
         $checksumFile = Join-Path $PSScriptRoot 'Runtime-SHA256.txt'
     } else {
         $name = "llama-$tag-bin-android-arm64.tar.gz"
-        $expected = '8e13bdc6cbd736afc1622b315c296dbddfffc4d13891e3c91d32c4d30a50529d'
+        $expected = '2c73ffe52e7e400e59b96fd3eb5e25d1a46ad1a9f26ffd4c7c1cc00af91b6444'
         $checksumFile = Join-Path $PSScriptRoot 'Runtime-CPU-SHA256.txt'
     }
 
@@ -102,7 +102,7 @@ function Stage-OneVariant {
     if (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) {
         Remove-Item -LiteralPath $legacyLauncher
     }
-    Write-Output "Android arm64 ($TargetVariant) runtime verified: $tag (dde9de82cbb9b1050ae75c95ab9a9f955340647f)."
+    Write-Output "Android arm64 ($TargetVariant) runtime verified: $tag (6ea86e84164929ef675bc0dbbfaef131f9117427)."
 }
 
 if ($Variant -eq 'all') {

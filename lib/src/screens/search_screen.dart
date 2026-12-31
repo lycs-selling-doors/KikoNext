@@ -10,6 +10,7 @@ import '../providers/tag_catalog_provider.dart';
 import '../utils/l10n_extensions.dart';
 import '../utils/server_utils.dart';
 import '../utils/snackbar_util.dart';
+import '../utils/tag_search_matcher.dart';
 import '../utils/ui_tokens.dart';
 import '../widgets/scrollable_appbar.dart';
 import '../widgets/download_fab.dart';
@@ -111,21 +112,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
   String _tagLabel(String name, List<TagCatalogItem> tags) =>
       catalogTagLabel(name, tags, Localizations.localeOf(context));
 
-  String _canonicalTag(String input) {
+  String? _resolveCanonicalTag(String input) {
     final catalog = ref.read(tagCatalogProvider);
     final tags = catalog.isLoading ? null : catalog.asData?.value;
-    if (tags == null) return input;
-    final normalized = input.toLowerCase();
+    if (tags == null) return null;
+    final normalized = input.trim().toLowerCase();
     for (final tag in tags) {
       if (tag.name.toLowerCase() == normalized) return tag.name;
     }
     for (final tag in tags) {
-      if (tag.labelFor(Localizations.localeOf(context)).toLowerCase() ==
-          normalized) {
+      if (TagSearchMatcher.tagMatchesTarget(
+        tagName: tag.name,
+        tagId: tag.id,
+        targetName: input,
+      )) {
         return tag.name;
       }
     }
-    return input;
+    return null;
   }
 
   SearchCondition _condition(SearchType type, String value, bool exclude) =>
@@ -136,24 +140,87 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
         isExclude: exclude,
       );
 
-  void _addSearchCondition({String? canonicalValue}) {
+  void _toggleTagCondition(String tagName, {bool? forceExclude}) {
+    setState(() {
+      final existingIdx = _searchConditions.indexWhere(
+        (c) => c.type == SearchType.tag && c.value == tagName,
+      );
+      if (forceExclude != null) {
+        if (existingIdx >= 0 &&
+            _searchConditions[existingIdx].isExclude == forceExclude) {
+          _searchConditions.removeAt(existingIdx);
+        } else {
+          if (existingIdx >= 0) _searchConditions.removeAt(existingIdx);
+          _searchConditions.add(
+            _condition(SearchType.tag, tagName, forceExclude),
+          );
+        }
+        return;
+      }
+      if (existingIdx < 0) {
+        _searchConditions.add(
+          _condition(SearchType.tag, tagName, _isExcludeMode),
+        );
+      } else if (!_searchConditions[existingIdx].isExclude) {
+        _searchConditions[existingIdx] = _condition(
+          SearchType.tag,
+          tagName,
+          true,
+        );
+      } else {
+        _searchConditions.removeAt(existingIdx);
+      }
+    });
+    _scrollToLatestCondition();
+  }
+
+  void _toggleConditionExclude(SearchCondition condition) {
+    final supportsExclude =
+        condition.type == SearchType.tag ||
+        condition.type == SearchType.va ||
+        condition.type == SearchType.circle;
+    if (!supportsExclude) return;
+    setState(() {
+      final idx = _searchConditions.indexWhere((c) => c.id == condition.id);
+      if (idx < 0) return;
+      _searchConditions[idx] = _condition(
+        condition.type,
+        condition.value,
+        !condition.isExclude,
+      );
+    });
+  }
+
+  void _addSearchCondition({
+    String? canonicalValue,
+    bool? excludeOverride,
+    bool allowKeywordFallback = false,
+  }) {
     final input = (canonicalValue ?? _searchController.text).trim();
     if (input.isEmpty) {
       SnackBarUtil.showWarning(context, S.of(context).enterSearchContent);
       return;
     }
-    final value = _currentSearchType == SearchType.tag
-        ? canonicalValue ?? _canonicalTag(input)
-        : input;
+    final effectiveExclude = excludeOverride ?? _isExcludeMode;
+    var effectiveType = _currentSearchType;
+    String value = input;
+    if (effectiveType == SearchType.tag) {
+      final resolved = canonicalValue ?? _resolveCanonicalTag(input);
+      if (resolved == null && allowKeywordFallback && !effectiveExclude) {
+        effectiveType = SearchType.keyword;
+      } else {
+        value = resolved ?? input;
+      }
+    }
     setState(() {
-      if (_currentSearchType == SearchType.tag) {
+      if (effectiveType == SearchType.tag) {
         _searchConditions.removeWhere(
           (condition) =>
               condition.type == SearchType.tag && condition.value == value,
         );
       }
       _searchConditions.add(
-        _condition(_currentSearchType, value, _isExcludeMode),
+        _condition(effectiveType, value, effectiveExclude),
       );
       _searchController.clear();
       _isExcludeMode = false;
@@ -211,15 +278,29 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     return [
       Row(
         children: [
-          Expanded(child: Text('热门标签', style: theme.textTheme.titleSmall)),
-          TextButton(onPressed: _browseTags, child: const Text('浏览全部标签')),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('热门标签', style: theme.textTheme.titleSmall),
+                Text(
+                  '点按循环：包含 → 排除 → 取消（可与关键词同时生效）',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(onPressed: _browseTags, child: const Text('浏览全部 / 排除')),
         ],
       ),
       if (tags.isNotEmpty)
         Wrap(
           spacing: 6,
           children: [
-            for (final tag in tags.take(8))
+            for (final tag in tags.take(10))
               TagSelectionChip(
                 label: tag.labelFor(locale),
                 included: _searchConditions.any(
@@ -234,20 +315,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                       c.value == tag.name &&
                       c.isExclude,
                 ),
-                onTap: () {
-                  setState(() {
-                    final count = _searchConditions.length;
-                    _searchConditions.removeWhere(
-                      (c) => c.type == SearchType.tag && c.value == tag.name,
-                    );
-                    if (_searchConditions.length == count) {
-                      _searchConditions.add(
-                        _condition(SearchType.tag, tag.name, false),
-                      );
-                    }
-                  });
-                  _scrollToLatestCondition();
-                },
+                onTap: () => _toggleTagCondition(tag.name),
               ),
           ],
         ),
@@ -261,7 +329,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
   }
 
   Future<void> _performSearch() async {
-    if (_searchController.text.trim().isNotEmpty) _addSearchCondition();
+    if (_searchController.text.trim().isNotEmpty) {
+      _addSearchCondition(allowKeywordFallback: true);
+    }
     if (_searchConditions.isEmpty) {
       SnackBarUtil.showWarning(
         context,
@@ -554,19 +624,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                 padding: EdgeInsets.only(
                   right: index == _searchConditions.length - 1 ? 0 : 6,
                 ),
-                child: SearchConditionChip(
-                  avatar: Icon(
-                    condition.isExclude
-                        ? Icons.remove_circle_outline
-                        : _getSearchTypeIcon(condition.type),
-                    size: UiIconSize.small,
+                child: GestureDetector(
+                  onTap: () => _toggleConditionExclude(condition),
+                  child: SearchConditionChip(
+                    avatar: Icon(
+                      condition.isExclude
+                          ? Icons.remove_circle_outline
+                          : _getSearchTypeIcon(condition.type),
+                      size: UiIconSize.small,
+                    ),
+                    label:
+                        '${condition.isExclude ? "排除 " : ""}${condition.type.localizedLabel(context)}: $displayValue',
+                    backgroundColor: condition.isExclude
+                        ? theme.colorScheme.errorContainer
+                        : theme.colorScheme.secondaryContainer,
+                    onDeleted: () => _removeSearchCondition(condition.id),
                   ),
-                  label:
-                      '${condition.type.localizedLabel(context)}: $displayValue',
-                  backgroundColor: condition.isExclude
-                      ? theme.colorScheme.errorContainer
-                      : theme.colorScheme.secondaryContainer,
-                  onDeleted: () => _removeSearchCondition(condition.id),
                 ),
               );
             },
@@ -697,10 +770,33 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                                           : null,
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 16,
-                                        vertical: 12,
+                                        vertical: 8,
                                       ),
-                                      child: Text(
-                                        '${option.label} (${option.count})',
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              '${option.label} (${option.count})',
+                                            ),
+                                          ),
+                                          if (_currentSearchType ==
+                                              SearchType.tag)
+                                            IconButton(
+                                              tooltip: '排除此标签',
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: Icon(
+                                                Icons.remove_circle_outline,
+                                                size: 18,
+                                                color: theme.colorScheme.error,
+                                              ),
+                                              onPressed: () =>
+                                                  _addSearchCondition(
+                                                    canonicalValue: option.name,
+                                                    excludeOverride: true,
+                                                  ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -747,6 +843,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                           ? [FilteringTextInputFormatter.digitsOnly]
                           : null,
                       textInputAction: TextInputAction.done,
+                      onChanged: (_) {
+                        if (_currentSearchType == SearchType.keyword) {
+                          setState(() {});
+                        }
+                      },
                       onSubmitted: (_) => _performSearch(),
                     ),
             ),
@@ -767,6 +868,57 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
         ],
       ),
       const SizedBox(height: 12),
+      if (_currentSearchType == SearchType.keyword &&
+          _searchController.text.trim().isNotEmpty &&
+          tags.isNotEmpty) ...[
+        () {
+          final query = _searchController.text.trim();
+          final matchedTags = tags
+              .where((tag) => tag.matches(query, locale))
+              .take(6)
+              .toList(growable: false);
+          if (matchedTags.isEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '关联标签（点按包含 / 再点排除，保留当前关键词同时生效）',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 11.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final tag in matchedTags)
+                      TagSelectionChip(
+                        label: '${tag.labelFor(locale)} (${tag.count})',
+                        included: _searchConditions.any(
+                          (c) =>
+                              c.type == SearchType.tag &&
+                              c.value == tag.name &&
+                              !c.isExclude,
+                        ),
+                        excluded: _searchConditions.any(
+                          (c) =>
+                              c.type == SearchType.tag &&
+                              c.value == tag.name &&
+                              c.isExclude,
+                        ),
+                        onTap: () => _toggleTagCondition(tag.name),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }(),
+      ],
 
       if (!isLandscape && _showAdvancedFilters) ...[
         const Divider(),

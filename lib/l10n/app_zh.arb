@@ -57,6 +57,7 @@
   "translationSourceYoudao": "Youdao 翻译",
   "translationSourceMicrosoft": "Microsoft 翻译",
   "translationSourceLlm": "LLM 翻译",
+  "translationSourceLocalPlamo": "本地 PLaMo 3（离线）",
 
   "progressMarked": "想听",
   "progressListening": "在听",
@@ -620,6 +621,7 @@
   "translationDescYoudao": "使用当前网络",
   "translationDescMicrosoft": "使用当前网络",
   "translationDescLlm": "需配置 OpenAI 兼容 API",
+  "translationDescLocalPlamo": "端侧离线日语→简中（PLaMo 3 V2 + 术语库）",
   "audioPassthroughDescAndroid": "将 AC3/DTS 原始音频交给外部解码器",
 
   "permissionExplanation": "权限说明",

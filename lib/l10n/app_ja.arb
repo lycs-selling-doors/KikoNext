@@ -57,6 +57,7 @@
   "translationSourceYoudao": "Youdao 翻訳",
   "translationSourceMicrosoft": "Microsoft 翻訳",
   "translationSourceLlm": "LLM 翻訳",
+  "translationSourceLocalPlamo": "ローカル PLaMo 3（オフライン）",
 
   "progressMarked": "気になる",
   "progressListening": "聴取中",
@@ -629,6 +630,7 @@
   "translationDescYoudao": "現在のネットワークを使用",
   "translationDescMicrosoft": "現在のネットワークを使用",
   "translationDescLlm": "OpenAI 互換 API の設定が必要",
+  "translationDescLocalPlamo": "端末内オフライン日→中翻訳（PLaMo 3 V2 + 用語集）",
   "audioPassthroughDescAndroid": "AC3/DTS の生音声を外部デコーダーへ出力",
 
   "permissionExplanation": "権限の説明",

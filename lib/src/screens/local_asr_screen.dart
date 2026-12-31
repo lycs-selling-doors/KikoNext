@@ -8,7 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/local_asr_models.dart';
 import '../providers/audio_provider.dart';
 import '../providers/local_asr_provider.dart';
+import '../providers/local_translate_provider.dart';
 import '../providers/lyric_provider.dart';
+import 'local_translate_screen.dart';
 import '../utils/kiko_next_palette.dart';
 import '../widgets/subtitle_polish_dialog.dart';
 import '../utils/snackbar_util.dart';
@@ -779,6 +781,65 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
     );
   }
 
+  Widget _buildLocalTranslateCard(KikoNextPalette p) {
+    final translateState = ref.watch(localTranslateProvider);
+    final status = translateState.status;
+    final glossary = status.glossary;
+    final subtitle = !status.runtime.supported
+        ? '仅支持 Android ARM64 设备'
+        : status.installed
+        ? '${status.activeDisplayName} · 术语库 ${glossary.count} 条'
+        : '导入 PLaMo 3 0.8B Full SFT V2 / 2B QLoRA V2，支持离线随听随译与字幕翻译';
+    return FlatSectionCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.offline_bolt_outlined, color: p.accent, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '离线翻译模型 · PLaMo 3 V2 + 术语库',
+                  style: TextStyle(
+                    color: p.text,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              FlatBadgePill(
+                label: status.installed
+                    ? (status.verified ? '已校验就绪' : '已导入')
+                    : '未导入',
+                color: (status.installed ? p.green : p.orange).withValues(
+                  alpha: 0.14,
+                ),
+                textColor: status.installed ? p.green : p.orange,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            subtitle,
+            style: TextStyle(color: p.muted, fontSize: 12.5, height: 1.45),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const LocalTranslateScreen()),
+              );
+            },
+            icon: const Icon(Icons.tune_rounded, size: 16),
+            label: Text(status.installed ? '管理翻译模型与术语库' : '导入 PLaMo 3 模型'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEngineTab(KikoNextPalette p, LocalAsrState state) {
     final notifier = ref.read(localAsrProvider.notifier);
     final runtime = state.runtimeInfo;
@@ -803,6 +864,8 @@ class _LocalAsrScreenState extends ConsumerState<LocalAsrScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _modelManager(p, state),
+            const SizedBox(height: 12),
+            _buildLocalTranslateCard(p),
             const SizedBox(height: 12),
             if (model.modelId == 'transcribe2-nano-galgame')
               FlatSectionCard(

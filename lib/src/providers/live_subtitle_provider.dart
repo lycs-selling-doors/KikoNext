@@ -11,6 +11,7 @@ import '../models/local_asr_models.dart';
 import '../services/cache_service.dart';
 import '../services/deepseek_live.dart';
 import '../services/live_archive.dart';
+import '../services/local_translate_service.dart';
 import '../services/script_attachment.dart';
 import '../services/script_reference.dart';
 import '../services/local_asr_service.dart';
@@ -123,9 +124,11 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
   LiveSubtitles(
     this.ref, {
     LocalAsrService? asr,
+    LocalTranslateService? localTranslate,
     this.createClient = DeepSeekLive.new,
     this.retryDelay = _backoff,
   }) : service = asr ?? LocalAsrService.instance,
+       localTranslateService = localTranslate ?? LocalTranslateService.instance,
        super(null);
   static Duration _backoff(int attempt) => Duration(seconds: 1 << attempt);
   final Duration Function(int) retryDelay;
@@ -133,7 +136,9 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
   LiveTranslationConfig? _config;
   final Ref ref;
   final LocalAsrService service;
+  final LocalTranslateService localTranslateService;
   final DeepSeekLive Function(String) createClient;
+  bool _useLocalPlamo = false;
   StreamSubscription<Map<Object?, Object?>>? _events;
   DeepSeekLive? _client;
   Timer? _batch, _deadline, _windowTimeout;
@@ -183,6 +188,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
   Future<void> start(
     AudioTrack track,
     String key, {
+    bool useLocalPlamo = false,
     ScriptReference? script,
     ScriptAttachment? scriptAttachment,
     LiveTranslationConfig? config,
@@ -191,11 +197,12 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     int preloadSeconds = 30,
   }) async {
     stop();
-    _key = key;
-    _config = config?.key == key ? config : null;
+    _useLocalPlamo = useLocalPlamo;
+    _key = useLocalPlamo ? '' : key;
+    _config = !useLocalPlamo && config?.key == key ? config : null;
     _effort = effort;
-    _script = script;
-    _scriptAttachment = scriptAttachment;
+    _script = useLocalPlamo ? null : script;
+    _scriptAttachment = useLocalPlamo ? null : scriptAttachment;
     _batchSize = batchSize.clamp(1, 8);
     _preloadSeconds = preloadSeconds.clamp(10, 30);
     _pos = ref.read(positionProvider).valueOrNull?.inMilliseconds ?? 0;
@@ -254,7 +261,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
 
   void _begin(int ms) {
     _clearWork();
-    if (_key!.isNotEmpty) {
+    if (!_useLocalPlamo && _key!.isNotEmpty) {
       final config = _config;
       _client = config == null
           ? createClient(_key!)
@@ -343,12 +350,16 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
         _save(raw);
         _render();
       }
-      if (_client == null || !_queued.add(raw.key)) return;
+      if ((!_useLocalPlamo && _client == null) || !_queued.add(raw.key)) return;
       final id = ++_seq;
       _lines[id] = line;
       _pending.add(id);
-      _batch ??= Timer(const Duration(milliseconds: 1500), _flush);
-      if (_pending.length >= _batchSize) _flush();
+      if (_useLocalPlamo) {
+        _flush();
+      } else {
+        _batch ??= Timer(const Duration(milliseconds: 1500), _flush);
+        if (_pending.length >= _batchSize) _flush();
+      }
     } else if (event['type'] == 'live_window') {
       if (event['stage'] != 'completed') {
         _fail('听写中断，请检查模型或下载后重试');
@@ -375,11 +386,54 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
   void _flush() {
     _batch?.cancel();
     _batch = null;
-    if (_busy || _pending.isEmpty || _client == null) return;
+    if (_busy || _pending.isEmpty) return;
+    if (_useLocalPlamo) {
+      final id = _pending.removeAt(0);
+      _busy = true;
+      unawaited(_translateLocalPlamo(id, _epoch));
+      return;
+    }
+    if (_client == null) return;
     final ids = _pending.take(_batchSize).toList();
     _pending.removeRange(0, ids.length);
     _busy = true;
     unawaited(_translate(ids, _epoch, _client!));
+  }
+
+  Future<void> _translateLocalPlamo(int id, int epoch) async {
+    final line = _lines[id];
+    if (line == null) {
+      _busy = false;
+      _flush();
+      return;
+    }
+    final prevLine = id > 1 ? _lines[id - 1] : null;
+    final prevContext = prevLine?.text.trim();
+    try {
+      final res = await localTranslateService.translate(
+        line.text,
+        prevContext: prevContext,
+      );
+      if (epoch != _epoch) return;
+      final zh = res.text.trim();
+      if (zh.isNotEmpty) {
+        final cue = VerifiedCue(line.text, zh, 1.0);
+        _results[id] = cue;
+        final saved = SavedCue(line, cue);
+        _display[saved.key] = saved;
+        _save(saved);
+      } else {
+        _missing++;
+      }
+    } catch (_) {
+      if (epoch != _epoch) return;
+      _missing++;
+    }
+    if (epoch != _epoch) return;
+    _busy = false;
+    _render();
+    _flush();
+    _pump();
   }
 
   Future<void> _translate(
@@ -458,13 +512,15 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
             ? '已完成'
             : _cursor == _from
             ? '预载中'
+            : _useLocalPlamo
+            ? '本地随译'
             : _key == ''
             ? '本地听写'
             : '随听随译');
     state = LiveView(
       state!.track,
       rows,
-      _key == ''
+      (!_useLocalPlamo && _key == '')
           ? '$label · ${rows.length} 句'
           : '$label · 已译 ${rows.where((r) => r.result != null).length}/${rows.length}${_missing > 0 ? " · $_missing 句保留原文" : ""}',
       _epoch,
@@ -509,6 +565,11 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     _windowTimeout?.cancel();
     _client?.close();
     _client = null;
+    if (_useLocalPlamo) {
+      unawaited(
+        localTranslateService.cancelActiveTranslation().catchError((_) {}),
+      );
+    }
     if (_job != null) _cancel(_job!);
     _job = null;
     _started = _busy = _end = false;
@@ -530,6 +591,7 @@ class LiveSubtitles extends StateNotifier<LiveView?> {
     _deadline?.cancel();
     _resume = false;
     _clearWork();
+    _useLocalPlamo = false;
     _key = null;
     _config = null;
     _script = null;

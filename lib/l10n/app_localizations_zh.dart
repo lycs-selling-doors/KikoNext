@@ -147,6 +147,9 @@ class SZh extends S {
   String get translationSourceLlm => 'LLM 翻译';
 
   @override
+  String get translationSourceLocalPlamo => '本地 PLaMo 3（离线）';
+
+  @override
   String get progressMarked => '想听';
 
   @override
@@ -1740,6 +1743,9 @@ class SZh extends S {
 
   @override
   String get translationDescLlm => '需配置 OpenAI 兼容 API';
+
+  @override
+  String get translationDescLocalPlamo => '端侧离线日语→简中（PLaMo 3 V2 + 术语库）';
 
   @override
   String get audioPassthroughDescAndroid => '将 AC3/DTS 原始音频交给外部解码器';
@@ -3871,6 +3877,9 @@ class SZhHant extends SZh {
   String get translationSourceLlm => 'LLM 翻譯';
 
   @override
+  String get translationSourceLocalPlamo => '本機 PLaMo 3（離線）';
+
+  @override
   String get progressMarked => '想聽';
 
   @override
@@ -5464,6 +5473,9 @@ class SZhHant extends SZh {
 
   @override
   String get translationDescLlm => '需設定 OpenAI 相容 API';
+
+  @override
+  String get translationDescLocalPlamo => '端側離線日語→簡中（PLaMo 3 V2 + 術語庫）';
 
   @override
   String get audioPassthroughDescAndroid => '將 AC3/DTS 原始音訊交給外部解碼器';

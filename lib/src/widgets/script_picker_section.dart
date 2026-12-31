@@ -162,13 +162,18 @@ class _ScriptPickerSectionState extends ConsumerState<ScriptPickerSection> {
         : widget.emptySubtitle;
 
     return ExpansionTile(
+      dense: true,
+      visualDensity: VisualDensity.compact,
       tilePadding: EdgeInsets.zero,
-      leading: Icon(Icons.menu_book_outlined, color: p.accent),
-      title: const Text('参考台本'),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      leading: Icon(Icons.menu_book_outlined, size: 19, color: p.accent),
+      title: const Text('参考台本', style: TextStyle(fontSize: 13.5)),
       subtitle: Text(
         subtitle,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11.5, color: p.muted),
       ),
       children: [
         if (_fileAttachment != null) ...[

@@ -125,15 +125,20 @@ class _TagBrowserPanelState extends ConsumerState<TagBrowserPanel> {
   var _query = '';
   var _excludeMode = false;
 
-  void _toggle(String name) {
+  void _toggle(String name, {bool? forceExclude}) {
     final included = Set.of(widget.includedTags);
     final excluded = Set.of(widget.excludedTags);
-    final selected = _excludeMode ? excluded : included;
+    final useExclude = forceExclude ?? _excludeMode;
+    final selected = useExclude ? excluded : included;
     if (!selected.remove(name)) {
-      (_excludeMode ? included : excluded).remove(name);
+      (useExclude ? included : excluded).remove(name);
       selected.add(name);
     }
     widget.onChanged((includedTags: included, excludedTags: excluded));
+  }
+
+  void _clearAll() {
+    widget.onChanged((includedTags: <String>{}, excludedTags: <String>{}));
   }
 
   @override
@@ -164,7 +169,7 @@ class _TagBrowserPanelState extends ConsumerState<TagBrowserPanel> {
                 child: TextField(
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search),
-                    hintText: '搜索标签',
+                    hintText: '搜索标签（支持中/日/英多词）',
                     isDense: true,
                   ),
                   onChanged: (value) =>
@@ -180,27 +185,54 @@ class _TagBrowserPanelState extends ConsumerState<TagBrowserPanel> {
             ],
           ),
         ),
+        if (selected.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '已选标签（包含 ${widget.includedTags.length} · 排除 ${widget.excludedTags.length}）',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _clearAll,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('清空'),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final name in widget.includedTags)
+                      chip(name, catalogTagLabel(name, tags, locale)),
+                    for (final name in widget.excludedTags)
+                      chip(name, catalogTagLabel(name, tags, locale)),
+                  ],
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: CustomScrollView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
-              if (_query.isEmpty && (selected.isNotEmpty || tags.isNotEmpty))
+              if (_query.isEmpty && tags.isNotEmpty)
                 SliverPadding(
                   padding: const EdgeInsets.all(16),
                   sliver: SliverToBoxAdapter(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (selected.isNotEmpty) ...[
-                          Wrap(
-                            spacing: 6,
-                            children: [
-                              for (final name in selected)
-                                chip(name, catalogTagLabel(name, tags, locale)),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                        ],
                         if (tags.isNotEmpty) ...[
                           Text(
                             '热门标签',
@@ -250,12 +282,33 @@ class _TagBrowserPanelState extends ConsumerState<TagBrowserPanel> {
                     itemCount: visible.length,
                     itemBuilder: (context, index) {
                       final tag = visible[index];
-                      return Align(
-                        alignment: Alignment.centerLeft,
-                        child: chip(
-                          tag.name,
-                          '${tag.labelFor(locale)} (${tag.count})',
-                        ),
+                      final isExcluded = widget.excludedTags.contains(tag.name);
+                      final p = context.kikoPalette;
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: chip(
+                                tag.name,
+                                '${tag.labelFor(locale)} (${tag.count})',
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: isExcluded ? '取消排除' : '排除该标签',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                _toggle(tag.name, forceExclude: true),
+                            icon: Icon(
+                              isExcluded
+                                  ? Icons.remove_circle
+                                  : Icons.remove_circle_outline,
+                              size: 18,
+                              color: isExcluded ? p.red : p.muted,
+                            ),
+                          ),
+                        ],
                       );
                     },
                   ),

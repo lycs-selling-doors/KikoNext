@@ -57,6 +57,7 @@
   "translationSourceYoudao": "Youdao Translate",
   "translationSourceMicrosoft": "Microsoft Translate",
   "translationSourceLlm": "LLM Translate",
+  "translationSourceLocalPlamo": "Local PLaMo 3 (Offline)",
 
   "progressMarked": "Marked",
   "progressListening": "Listening",
@@ -800,6 +801,7 @@
   "translationDescYoudao": "Uses the current network",
   "translationDescMicrosoft": "Uses the current network",
   "translationDescLlm": "Requires an OpenAI-compatible API",
+  "translationDescLocalPlamo": "On-device offline JA→ZH (PLaMo 3 V2 + glossary)",
   "audioPassthroughDescAndroid": "Send raw AC3/DTS audio to an external decoder",
 
   "permissionExplanation": "Permission Explanation",

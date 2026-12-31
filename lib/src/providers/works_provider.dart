@@ -12,6 +12,7 @@ import '../models/sort_options.dart';
 import 'subtitle_library_provider.dart';
 import '../utils/age_rating.dart';
 import '../utils/subtitle_filter.dart';
+import '../utils/tag_search_matcher.dart';
 import '../utils/paged_collection.dart';
 import '../utils/persistent_enum_preference.dart';
 
@@ -170,6 +171,7 @@ class WorksState extends Equatable {
   final WorksDurationFilter durationFilter;
   final Set<String> selectedQuickTags;
   final Set<String> excludedTags;
+  final String keywordFilter;
   final bool localSubtitleOnly;
   final int basePageSize; // 用户设置的基础分页大小
   final Map<DisplayMode, WorksModeSnapshot> modeStates;
@@ -179,6 +181,7 @@ class WorksState extends Equatable {
       (localSubtitleOnly ? 1 : 0) +
       (ageFilter != null ? 1 : 0) +
       (durationFilter != WorksDurationFilter.all ? 1 : 0) +
+      (keywordFilter.isNotEmpty ? 1 : 0) +
       selectedQuickTags.length +
       excludedTags.length;
 
@@ -196,6 +199,7 @@ class WorksState extends Equatable {
     this.durationFilter = WorksDurationFilter.all,
     Set<String> selectedQuickTags = const {},
     Set<String> excludedTags = const {},
+    this.keywordFilter = '',
     this.localSubtitleOnly = false,
     this.basePageSize = 40, // 全部模式每页40条
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
@@ -213,6 +217,7 @@ class WorksState extends Equatable {
     WorksDurationFilter? durationFilter,
     Set<String>? selectedQuickTags,
     Set<String>? excludedTags,
+    String? keywordFilter,
     bool? localSubtitleOnly,
     int? basePageSize,
     Map<DisplayMode, WorksModeSnapshot>? modeStates,
@@ -229,6 +234,7 @@ class WorksState extends Equatable {
       durationFilter: durationFilter ?? this.durationFilter,
       selectedQuickTags: selectedQuickTags ?? this.selectedQuickTags,
       excludedTags: excludedTags ?? this.excludedTags,
+      keywordFilter: keywordFilter ?? this.keywordFilter,
       localSubtitleOnly: localSubtitleOnly ?? this.localSubtitleOnly,
       basePageSize: basePageSize ?? this.basePageSize,
       modeStates: modeStates ?? this.modeStates,
@@ -268,6 +274,7 @@ class WorksState extends Equatable {
     durationFilter,
     selectedQuickTags,
     excludedTags,
+    keywordFilter,
     localSubtitleOnly,
     basePageSize,
     modeStates,
@@ -349,7 +356,9 @@ class WorksNotifier extends StateNotifier<WorksState> {
       AgeRatingLevel.r18 => 'adult',
       _ => null,
     };
+    final keyword = filters.keywordFilter.trim();
     return [
+      if (keyword.isNotEmpty) keyword,
       for (final tag in filters.selectedQuickTags) '\$tag:$tag\$',
       for (final tag in filters.excludedTags) '\$-tag:$tag\$',
       if (age != null) '\$age:$age\$',
@@ -674,6 +683,7 @@ class WorksNotifier extends StateNotifier<WorksState> {
     WorksDurationFilter? durationFilter,
     Set<String>? quickTags,
     Set<String>? excludedTags,
+    String? keywordFilter,
     int? subtitleFilter,
     bool? localSubtitleOnly,
     SortOrder? sortOption,
@@ -687,6 +697,7 @@ class WorksNotifier extends StateNotifier<WorksState> {
           ?.where((tag) => tag.trim().isNotEmpty)
           .toSet(),
       excludedTags: excludedTags?.where((tag) => tag.trim().isNotEmpty).toSet(),
+      keywordFilter: keywordFilter?.trim(),
       subtitleFilter: subtitleFilter,
       localSubtitleOnly: localSubtitleOnly,
       sortOption: sortOption,
@@ -737,6 +748,7 @@ class WorksNotifier extends StateNotifier<WorksState> {
     durationFilter: WorksDurationFilter.all,
     quickTags: const {},
     excludedTags: const {},
+    keywordFilter: '',
     subtitleFilter: SubtitleFilterMode.all.value,
     localSubtitleOnly: false,
   );
@@ -771,11 +783,14 @@ class WorksNotifier extends StateNotifier<WorksState> {
     final durationFilter = state.durationFilter;
     final localSubtitleOnly = state.localSubtitleOnly;
     final quickTags = state.selectedQuickTags
-        .map((tag) => tag.trim().toLowerCase())
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
         .toList();
     final excludedTags = state.excludedTags
-        .map((tag) => tag.trim().toLowerCase())
-        .toSet();
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toList();
+    final keywordFilter = state.keywordFilter.trim();
 
     final subtitleFilteredWorks = filterWorksBySubtitleMode(
       works,
@@ -795,24 +810,30 @@ class WorksNotifier extends StateNotifier<WorksState> {
         return false;
       }
       if (!durationFilter.matches(work.duration)) return false;
+      if (serverQuery.isEmpty && keywordFilter.isNotEmpty) {
+        if (!TagSearchMatcher.workMatchesKeywords(work, [keywordFilter])) {
+          return false;
+        }
+      }
       if (serverQuery.isEmpty && quickTags.isNotEmpty) {
         final title = work.title.toLowerCase();
-        final tagNames = work.tags
-            ?.map((tag) => tag.name.toLowerCase())
-            .toList();
         if (!quickTags.every(
           (query) =>
-              title.contains(query) ||
-              (tagNames?.any((name) => name.contains(query)) ?? false),
+              TagSearchMatcher.workHasTag(work, query) ||
+              title.contains(query.toLowerCase()),
         )) {
           return false;
         }
       }
-      // Check tags
+      // Check excluded & blocked tags across languages
+      for (final excluded in excludedTags) {
+        if (TagSearchMatcher.workHasTag(work, excluded)) {
+          return false;
+        }
+      }
       if (work.tags != null) {
         for (final tag in work.tags!) {
-          if (blockedItems.tags.contains(tag.name) ||
-              excludedTags.contains(tag.name.trim().toLowerCase())) {
+          if (blockedItems.tags.contains(tag.name)) {
             return false;
           }
         }

@@ -612,6 +612,12 @@ class _WorksScreenState extends ConsumerState<WorksScreen>
                       state.durationFilter.label,
                       () => notifier.setDurationFilter(WorksDurationFilter.all),
                     ),
+                  if (state.keywordFilter.isNotEmpty)
+                    removable(
+                      '关键词: ${state.keywordFilter}',
+                      () => notifier.applyFilters(keywordFilter: ''),
+                      included: true,
+                    ),
                   for (final tag in state.selectedQuickTags)
                     removable(
                       catalogTagLabel(tag, tags, locale),

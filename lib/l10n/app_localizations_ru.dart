@@ -148,6 +148,9 @@ class SRu extends S {
   String get translationSourceLlm => 'LLM Переводчик';
 
   @override
+  String get translationSourceLocalPlamo => 'Локальный PLaMo 3 (офлайн)';
+
+  @override
   String get progressMarked => 'Хочу послушать';
 
   @override
@@ -1787,6 +1790,10 @@ class SRu extends S {
 
   @override
   String get translationDescLlm => 'Требуется OpenAI-совместимый API';
+
+  @override
+  String get translationDescLocalPlamo =>
+      'Офлайн-перевод JA→ZH на устройстве (PLaMo 3 V2 + глоссарий)';
 
   @override
   String get audioPassthroughDescAndroid =>
