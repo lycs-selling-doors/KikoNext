@@ -11,6 +11,7 @@ import 'auth_provider.dart';
 import 'settings_provider.dart';
 import 'subtitle_library_provider.dart';
 import '../utils/subtitle_filter.dart';
+import '../utils/tag_search_matcher.dart';
 import '../utils/paged_collection.dart';
 import '../utils/persistent_enum_preference.dart';
 
@@ -215,6 +216,12 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
     var page = targetPage ?? (append ? request.currentPage + 1 : 1);
     final vaId = request.searchParams?['vaId'];
     final tagId = request.searchParams?['tagId'];
+    final parsedQuery = ParsedSearchQuery.parse(request.keyword);
+    final useSingleTagEndpoint =
+        tagId != null &&
+        !parsedQuery.hasKeywords &&
+        !parsedQuery.hasExclusions &&
+        parsedQuery.includedTags.length <= 1;
     var rawWorks = append ? request.rawWorks : const <Work>[];
     final existingIds = append
         ? request.works.map((work) => work.id).toSet()
@@ -241,7 +248,7 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
             sort: request.sortDirection.value,
             subtitle: 0,
           );
-        } else if (tagId != null) {
+        } else if (useSingleTagEndpoint) {
           result = await _apiService.getWorksByTag(
             tagId: tagId,
             page: page,
@@ -333,8 +340,10 @@ class SearchResultNotifier extends StateNotifier<SearchResultState> {
       localSubtitleIds,
       subtitleFilter,
     );
+    final parsedQuery = ParsedSearchQuery.parse(state.keyword);
 
     return subtitleFilteredWorks.where((work) {
+      if (!parsedQuery.passesExclusions(work)) return false;
       // Check tags
       if (work.tags != null) {
         for (final tag in work.tags!) {

@@ -13,13 +13,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
-final class ResumableDownload {
+public final class ResumableDownload {
     private static final Pattern RANGE = Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+|\\*)");
     private static final Pattern UNSATISFIED = Pattern.compile("bytes \\*/(\\d+)");
 
-    interface Progress { void update(long bytes, long total); }
+    public interface Progress { void update(long bytes, long total); }
 
-    static void get(OkHttpClient client, String url, Map<String, String> headers, File part, long expectedBytes,
+    public static void get(OkHttpClient client, String url, Map<String, String> headers, File part, long expectedBytes,
                     AtomicReference<Call> active, Runnable checkpoint, Progress progress) throws IOException {
         long existing = part.length();
         var request = new Request.Builder().url(url);

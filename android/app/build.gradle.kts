@@ -30,8 +30,8 @@ android {
         applicationId = "com.kikonext.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.2.2"
+        versionCode = 7
+        versionName = "0.2.3"
         ndk.abiFilters += listOf("arm64-v8a")
     }
 
@@ -42,14 +42,14 @@ android {
             dimension = "runtime"
             minSdk = 33
             buildConfigField("boolean", "CPU_ONLY", "false")
-            buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b12470 \\u00b7 Snapdragon arm64\"")
+            buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b13876 \\u00b7 Snapdragon arm64\"")
         }
         create("cpu") {
             dimension = "runtime"
             minSdk = 29
             versionNameSuffix = "-cpu"
             buildConfigField("boolean", "CPU_ONLY", "true")
-            buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b12470 \\u00b7 ARM64 CPU\"")
+            buildConfigField("String", "RUNTIME_LABEL", "\"llama.cpp b13876 \\u00b7 ARM64 CPU\"")
         }
     }
 

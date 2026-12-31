@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'youdao_translator.dart';
 import 'microsoft_translator.dart';
 import 'llm_translator.dart';
+import 'local_translate_service.dart';
 import 'log_service.dart';
 import '../providers/settings_provider.dart';
 import '../utils/global_keys.dart';
@@ -21,7 +22,17 @@ class TranslationService {
   final YoudaoTranslator _youdaoTranslator = YoudaoTranslator();
   final MicrosoftTranslator _microsoftTranslator = MicrosoftTranslator();
   final LLMTranslator _llmTranslator = LLMTranslator();
+  LocalTranslateService? _localTranslateOverride;
   static const String _cachePrefix = 'translation_cache_';
+
+  LocalTranslateService get _localPlamo =>
+      _localTranslateOverride ?? LocalTranslateService.instance;
+
+  /// Test hook for injecting a fake LocalTranslateService.
+  @visibleForTesting
+  void setLocalTranslateServiceForTest(LocalTranslateService? service) {
+    _localTranslateOverride = service;
+  }
 
   Locale _getEffectiveLocaleFromPreferences(SharedPreferences prefs) {
     final language = prefs.getString('locale_language');
@@ -182,6 +193,8 @@ class TranslationService {
               sourceLanguageName:
                   languageConfig.llmSourceLanguageName(sourceLang),
               targetLanguageName: languageConfig.llmTargetLanguageName());
+        } else if (source == 'local_plamo') {
+          result = await _translateWithLocalPlamo(text);
         } else {
           // Google 翻译
           final translation = await _googleTranslator.translate(
@@ -219,9 +232,39 @@ class TranslationService {
     return text; // 所有尝试都失败，返回原文
   }
 
-  // Paid requests require an explicit engine selection.
+  // Paid or explicitly offline engines require explicit selection.
   static Set<String> translationOrder(String selected) =>
-      {selected, 'youdao', 'microsoft', 'google'};
+      selected == 'local_plamo'
+          ? const {'local_plamo'}
+          : {selected, 'youdao', 'microsoft', 'google'};
+
+  Future<String> _translateWithLocalPlamo(
+    String text, {
+    String? prevContext,
+  }) async {
+    if (!text.contains('\n')) {
+      final res = await _localPlamo.translate(text, prevContext: prevContext);
+      return res.text;
+    }
+    final lines = text.split('\n');
+    final out = List<String>.filled(lines.length, '');
+    String? rollingPrev = prevContext;
+    for (int i = 0; i < lines.length; i++) {
+      final raw = lines[i];
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) {
+        out[i] = raw;
+        continue;
+      }
+      final res = await _localPlamo.translate(
+        trimmed,
+        prevContext: rollingPrev,
+      );
+      out[i] = res.text.isEmpty ? raw : res.text.replaceAll(RegExp(r'[\r\n]+'), ' ');
+      rollingPrev = trimmed;
+    }
+    return out.join('\n');
+  }
 
   static bool isCacheable(String source, String result) =>
       result.trim().isNotEmpty &&
@@ -240,6 +283,8 @@ class TranslationService {
       displayName = 'Google 翻译';
     } else if (sourceName == 'llm') {
       displayName = 'LLM 翻译';
+    } else if (sourceName == 'local_plamo') {
+      displayName = '本地 PLaMo 3 翻译';
     }
 
     rootScaffoldMessengerKey.currentState?.showSnackBar(
@@ -346,6 +391,15 @@ class TranslationService {
     // 获取并发设置
     final prefs = await SharedPreferences.getInstance();
     final source = prefs.getString('translation_source') ?? 'google';
+    if (source == 'local_plamo') {
+      return _translateLongTextLocalPlamo(
+        text,
+        prefs: prefs,
+        sourceLang: sourceLang,
+        preserveCueRows: preserveCueRows,
+        onProgress: onProgress,
+      );
+    }
     int concurrency = 1;
     if (source == 'llm') {
       concurrency = LLMSettings.normalizeConcurrency(
@@ -387,6 +441,71 @@ class TranslationService {
     final workers = List.generate(concurrency, (_) => worker());
     await Future.wait(workers);
 
+    return results.join('\n');
+  }
+
+  Future<String> _translateLongTextLocalPlamo(
+    String text, {
+    required SharedPreferences prefs,
+    String? sourceLang,
+    bool preserveCueRows = false,
+    Function(int current, int total)? onProgress,
+  }) async {
+    final languageConfig = _getLanguageConfig(prefs, 'local_plamo');
+    final cacheSourceLang = languageConfig.cacheSourceLang(sourceLang);
+    final cacheTargetLang = '${languageConfig.cacheTargetLang()}_local_plamo';
+    final lines = text.split('\n');
+    final results = List<String>.filled(lines.length, '');
+    String? prevContext;
+
+    for (int i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) {
+        results[i] = line;
+        onProgress?.call(i + 1, lines.length);
+        continue;
+      }
+      try {
+        final cached = await _getCachedTranslation(
+          trimmed,
+          cacheSourceLang,
+          cacheTargetLang,
+        );
+        if (cached != null && isCacheable(trimmed, cached)) {
+          results[i] = cached.replaceAll(RegExp(r'[\r\n]+'), ' ');
+        } else {
+          final res = await _localPlamo.translate(
+            trimmed,
+            prevContext: prevContext,
+          );
+          final singleLine = res.text.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+          if (singleLine.isEmpty) {
+            if (preserveCueRows) {
+              throw const FormatException('本地 PLaMo 3 返回空译文');
+            }
+            results[i] = line;
+          } else {
+            results[i] = singleLine;
+            if (isCacheable(trimmed, singleLine)) {
+              await _cacheTranslation(
+                trimmed,
+                singleLine,
+                cacheSourceLang,
+                cacheTargetLang,
+              );
+            }
+          }
+        }
+        prevContext = trimmed;
+      } catch (e) {
+        _log.captureOutput('Local PLaMo translation line $i failed: $e');
+        if (preserveCueRows) rethrow;
+        results[i] = line;
+      } finally {
+        onProgress?.call(i + 1, lines.length);
+      }
+    }
     return results.join('\n');
   }
 

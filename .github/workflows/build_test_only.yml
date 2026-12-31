@@ -48,7 +48,7 @@ jobs:
           flutter pub get
           flutter gen-l10n
 
-      - name: Stage Pinned llama.cpp b12470 Runtimes
+      - name: Stage Pinned llama.cpp b13876 Runtimes
         run: pwsh -NoProfile -File ./Stage-PinnedRuntime.ps1 -Variant all
 
       - name: Build Android Release APKs (arm64-v8a)
@@ -101,6 +101,8 @@ jobs:
                   assert vad_entry in names, f'{flavor}: missing {vad_entry}'
                   vad_sha = hashlib.sha256(zf.read(vad_entry)).hexdigest()
                   assert vad_sha == expected_vad, f'{flavor}: VAD sha mismatch {vad_sha}'
+                  glossary_entry = 'assets/plamo/plamo_08b_v2_glossary.json'
+                  assert glossary_entry in names, f'{flavor}: missing {glossary_entry}'
                   sos = [n for n in names if n.startswith('lib/') and n.endswith('.so')]
                   abis = {n.split('/')[1] for n in sos}
                   assert abis == {'arm64-v8a'}, f'{flavor}: unexpected ABIs {abis}'

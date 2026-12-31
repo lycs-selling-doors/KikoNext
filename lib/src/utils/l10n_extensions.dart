@@ -228,6 +228,7 @@ extension TranslationSourceL10n on TranslationSource {
       TranslationSource.youdao => s.translationSourceYoudao,
       TranslationSource.microsoft => s.translationSourceMicrosoft,
       TranslationSource.llm => s.translationSourceLlm,
+      TranslationSource.localPlamo => s.translationSourceLocalPlamo,
     };
   }
 }

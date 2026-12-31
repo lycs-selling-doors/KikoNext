@@ -48,6 +48,7 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
   late WorksDurationFilter _duration;
   late Set<String> _tags;
   late Set<String> _excludedTags;
+  late TextEditingController _keywordController;
   late SubtitleFilterMode _subtitles;
   late bool _localOnly;
   late SortOrder _sort;
@@ -61,10 +62,17 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
     _duration = state.durationFilter;
     _tags = state.selectedQuickTags.toSet();
     _excludedTags = state.excludedTags.toSet();
+    _keywordController = TextEditingController(text: state.keywordFilter);
     _subtitles = SubtitleFilterMode.fromValue(state.subtitleFilter);
     _localOnly = state.localSubtitleOnly;
     _sort = state.sortOption;
     _direction = state.sortDirection;
+  }
+
+  @override
+  void dispose() {
+    _keywordController.dispose();
+    super.dispose();
   }
 
   void _selectSubtitles(
@@ -89,6 +97,7 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
           durationFilter: _duration,
           quickTags: _tags,
           excludedTags: _excludedTags,
+          keywordFilter: _keywordController.text.trim(),
           sortOption: sortEnabled ? _sort : null,
           sortDirection: sortEnabled ? _direction : null,
         );
@@ -150,10 +159,11 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Flexible(
-                child: ListView(
-                  shrinkWrap: true,
+                child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                  children: [
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                     Text('作品筛选', style: Theme.of(context).textTheme.titleLarge),
                     const SizedBox(height: 16),
                     _section(p, '分级筛选', [
@@ -208,25 +218,78 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
                           () => setState(() => _duration = duration),
                         ),
                     ]),
-                    _section(p, '快捷标签', [
-                      for (final tag in displayedTags)
-                        TagSelectionChip(
-                          label: catalogTagLabel(tag, tags, locale),
-                          included: _tags.contains(tag),
-                          excluded: _excludedTags.contains(tag),
-                          onTap: () => setState(() {
-                            if (!_excludedTags.remove(tag) &&
-                                !_tags.remove(tag)) {
-                              _tags.add(tag);
-                            }
-                          }),
-                        ),
-                      TextButton.icon(
-                        onPressed: _browseTags,
-                        icon: const Icon(Icons.label_outline_rounded, size: 16),
-                        label: const Text('浏览全部标签 / 排除标签'),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '关键词匹配（与标签同时生效）',
+                            style: TextStyle(
+                              color: p.text,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          TextField(
+                            controller: _keywordController,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              hintText: '输入标题、声优、社团或 RJ 号关键词…',
+                              prefixIcon: const Icon(Icons.search, size: 18),
+                              suffixIcon: _keywordController.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: '清空关键词',
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () => setState(
+                                        () => _keywordController.clear(),
+                                      ),
+                                    ),
+                              isDense: true,
+                              filled: true,
+                              fillColor: p.surface2,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(color: p.border),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: BorderSide(color: p.border),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ]),
+                    ),
+                    _section(
+                      p,
+                      '快捷标签',
+                      [
+                        for (final tag in displayedTags)
+                          TagSelectionChip(
+                            label: catalogTagLabel(tag, tags, locale),
+                            included: _tags.contains(tag),
+                            excluded: _excludedTags.contains(tag),
+                            onTap: () => setState(() {
+                              if (_tags.remove(tag)) {
+                                _excludedTags.add(tag);
+                              } else if (!_excludedTags.remove(tag)) {
+                                _tags.add(tag);
+                              }
+                            }),
+                          ),
+                        TextButton.icon(
+                          onPressed: _browseTags,
+                          icon: const Icon(
+                            Icons.label_outline_rounded,
+                            size: 16,
+                          ),
+                          label: const Text('浏览全部标签 / 排除标签'),
+                        ),
+                      ],
+                      subtitle: '点按循环：包含 → 排除 → 取消',
+                    ),
                     if (sortEnabled)
                       _section(p, '排序方式', [
                         for (final order in SortOrder.values)
@@ -259,7 +322,8 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
                             ),
                         ],
                       ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               Container(
@@ -304,7 +368,12 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
     );
   }
 
-  Widget _section(KikoNextPalette p, String title, List<Widget> chips) {
+  Widget _section(
+    KikoNextPalette p,
+    String title,
+    List<Widget> chips, {
+    String? subtitle,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -314,6 +383,10 @@ class _WorksFilterSheetState extends ConsumerState<WorksFilterSheet> {
             title,
             style: TextStyle(color: p.text, fontWeight: FontWeight.w700),
           ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 2),
+            Text(subtitle, style: TextStyle(color: p.muted, fontSize: 11.5)),
+          ],
           const SizedBox(height: 4),
           Wrap(spacing: 8, runSpacing: 4, children: chips),
         ],

@@ -254,7 +254,8 @@ enum TranslationSource {
   google('Google 翻译', 'google'),
   youdao('Youdao 翻译', 'youdao'),
   microsoft('Microsoft 翻译', 'microsoft'),
-  llm('LLM 翻译', 'llm');
+  llm('LLM 翻译', 'llm'),
+  localPlamo('本地 PLaMo 3（离线）', 'local_plamo');
 
   final String displayName;
   final String value;

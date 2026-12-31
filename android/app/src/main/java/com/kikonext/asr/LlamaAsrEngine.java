@@ -112,7 +112,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
         this.log = log;
         this.emit = emit;
         var prefs = context.getSharedPreferences("kikonext_asr_runtime", Context.MODE_PRIVATE);
-        probe = new Probe(!BuildConfig.CPU_ONLY && prefs.getBoolean("htpVerifiedB12470", false),
+        probe = new Probe(!BuildConfig.CPU_ONLY && prefs.getBoolean("htpVerifiedB13876", false),
                 BuildConfig.CPU_ONLY ? "ARM64 CPU runtime" : prefs.getString("htpProbeMessage", "HTP0 has not been tested"));
     }
 
@@ -479,7 +479,7 @@ final class LlamaAsrEngine implements AsrInferenceBackend {
     private void markHtp(boolean verified, String message) {
         probe = new Probe(verified, message);
         context.getSharedPreferences("kikonext_asr_runtime", Context.MODE_PRIVATE).edit()
-                .putBoolean("htpVerifiedB12470", verified).putString("htpProbeMessage", message).apply();
+                .putBoolean("htpVerifiedB13876", verified).putString("htpProbeMessage", message).apply();
         publish();
     }
 

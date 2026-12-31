@@ -6,9 +6,11 @@ import '../../l10n/app_localizations.dart';
 import 'audio_format_settings_screen.dart';
 import 'blocked_items_screen.dart';
 import 'llm_settings_screen.dart';
+import 'local_translate_screen.dart';
 import '../models/audio_gain_settings.dart';
 import '../models/audio_tap_playlist_mode.dart';
 import '../models/sort_options.dart';
+import '../providers/local_translate_provider.dart';
 import '../providers/proxy_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/proxy_config.dart';
@@ -182,6 +184,41 @@ class PreferencesScreen extends ConsumerWidget {
                   SnackBarUtil.showSuccess(
                     pageContext,
                     S.of(pageContext).autoSwitchedToLlm,
+                  );
+                }
+              }
+              return false;
+            }
+          } else if (value == TranslationSource.localPlamo) {
+            await ref.read(localTranslateProvider.notifier).refreshAll();
+            if (!dialogContext.mounted) return false;
+            final localStatus = ref.read(localTranslateProvider).status;
+            if (!localStatus.installed) {
+              final shouldImport = await showCommonConfirmationDialog(
+                context: dialogContext,
+                title: '需要导入离线翻译模型',
+                content: const Text(
+                  '使用本地 PLaMo 3 离线翻译前，请先导入 0.8B V2 或 2B V2 GGUF 模型文件。',
+                ),
+                confirmLabel: '前往导入',
+                variant: ConfirmationDialogVariant.warning,
+              );
+              if (shouldImport && dialogContext.mounted) {
+                final navigator = Navigator.of(dialogContext);
+                navigator.pop();
+                await navigator.push(
+                  MaterialPageRoute(
+                    builder: (context) => const LocalTranslateScreen(),
+                  ),
+                );
+                if (ref.read(localTranslateProvider).status.installed &&
+                    pageContext.mounted) {
+                  ref
+                      .read(translationSourceProvider.notifier)
+                      .updateSource(TranslationSource.localPlamo);
+                  SnackBarUtil.showSuccess(
+                    pageContext,
+                    '已切换至本地 PLaMo 3（离线）',
                   );
                 }
               }
@@ -366,6 +403,8 @@ class PreferencesScreen extends ConsumerWidget {
         return s.translationDescMicrosoft;
       case TranslationSource.llm:
         return s.translationDescLlm;
+      case TranslationSource.localPlamo:
+        return s.translationDescLocalPlamo;
     }
   }
 
@@ -450,6 +489,28 @@ class PreferencesScreen extends ConsumerWidget {
                     MaterialPageRoute(
                       builder: (context) => const LLMSettingsScreen(),
                     ),
+                  );
+                },
+              ),
+              Consumer(
+                builder: (context, ref, _) {
+                  final localStatus = ref.watch(localTranslateProvider).status;
+                  final subtitle = !localStatus.runtime.supported
+                      ? '仅支持 Android ARM64'
+                      : localStatus.installed
+                      ? '${localStatus.activeDisplayName} · 术语库 ${localStatus.glossary.count} 条'
+                      : '导入 PLaMo 3 0.8B / 2B V2 离线翻译模型与术语库';
+                  return SettingsNavigationTile(
+                    icon: Icons.offline_bolt_outlined,
+                    title: '本地离线翻译（PLaMo 3）',
+                    subtitle: subtitle,
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (context) => const LocalTranslateScreen(),
+                        ),
+                      );
+                    },
                   );
                 },
               ),

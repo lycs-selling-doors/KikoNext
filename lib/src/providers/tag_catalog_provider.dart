@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../utils/tag_localizer.dart';
+import '../utils/tag_search_matcher.dart';
 import 'auth_provider.dart';
 import 'locale_provider.dart';
 
@@ -24,8 +25,8 @@ class TagCatalogItem {
       : TagLocalizer.localize(id!, name, locale);
 
   bool matches(String query, Locale locale) =>
-      name.toLowerCase().contains(query) ||
-      labelFor(locale).toLowerCase().contains(query);
+      TagSearchMatcher.matchesQuery(name, query, id: id) ||
+      labelFor(locale).toLowerCase().contains(query.trim().toLowerCase());
 }
 
 final tagCatalogProvider = FutureProvider.autoDispose<List<TagCatalogItem>>((

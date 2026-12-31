@@ -148,6 +148,9 @@ class SJa extends S {
   String get translationSourceLlm => 'LLM 翻訳';
 
   @override
+  String get translationSourceLocalPlamo => 'ローカル PLaMo 3（オフライン）';
+
+  @override
   String get progressMarked => '気になる';
 
   @override
@@ -1744,6 +1747,9 @@ class SJa extends S {
 
   @override
   String get translationDescLlm => 'OpenAI 互換 API の設定が必要';
+
+  @override
+  String get translationDescLocalPlamo => '端末内オフライン日→中翻訳（PLaMo 3 V2 + 用語集）';
 
   @override
   String get audioPassthroughDescAndroid => 'AC3/DTS の生音声を外部デコーダーへ出力';

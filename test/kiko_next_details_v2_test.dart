@@ -301,7 +301,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('汉化模式'), findsOneWidget);
+        expect(find.text('输出语言'), findsOneWidget);
+        expect(find.text('中文'), findsOneWidget);
+        expect(find.text('思考强度'), findsOneWidget);
+        expect(find.byType(Slider), findsOneWidget);
+        expect(find.textContaining('chatCompletions'), findsNothing);
         expect(find.text('参考台本'), findsOneWidget);
         expect(find.text('尚未配置 LLM API Key，请先配置'), findsOneWidget);
         final btn = tester.widget<FilledButton>(

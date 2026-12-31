@@ -12,6 +12,7 @@ import '../services/subtitle_polish_service.dart';
 import '../services/work_audio_collector.dart';
 import '../utils/kiko_next_palette.dart';
 import '../utils/snackbar_util.dart';
+import 'compact_ai_controls.dart';
 import 'script_picker_section.dart';
 import 'studio_menu.dart';
 
@@ -184,10 +185,10 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
     final selectedEffort =
         _thinkingEffort ?? config?.thinkingEffort ?? LLMThinkingEffort.auto;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       children: [
         Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: palette.surface2,
             borderRadius: BorderRadius.circular(14),
@@ -196,29 +197,12 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  if (config != null)
-                    Chip(
-                      visualDensity: VisualDensity.compact,
-                      label: Text(
-                        '${config.model} · ${config.protocol.name}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: enabled && !_loadingPolishConfig
-                        ? _openLlmSettings
-                        : null,
-                    child: const Text('配置 LLM'),
-                  ),
-                ],
+              CompactLlmStatusRow(
+                modelName: config?.model,
+                actionLabel: '配置 LLM',
+                onAction: enabled && !_loadingPolishConfig
+                    ? _openLlmSettings
+                    : null,
               ),
               if (!_loadingPolishConfig && !hasKey)
                 Padding(
@@ -229,39 +213,19 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
                   ),
                 ),
               const SizedBox(height: 10),
-              const Text('汉化模式', style: TextStyle(fontSize: 13)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final mode in SubtitlePolishMode.values)
-                    ChoiceChip(
-                      label: Text(mode.label),
-                      selected: _polishMode == mode,
-                      onSelected: enabled
-                          ? (_) => setState(() => _polishMode = mode)
-                          : null,
-                    ),
-                ],
+              SubtitleLanguageDropdown(
+                value: _polishMode,
+                enabled: enabled,
+                onChanged: (mode) => setState(() => _polishMode = mode),
               ),
               const SizedBox(height: 10),
-              const Text('思考强度', style: TextStyle(fontSize: 13)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final effort in LLMThinkingEffort.values)
-                    ChoiceChip(
-                      label: Text(effort.label),
-                      selected: selectedEffort == effort,
-                      onSelected: enabled
-                          ? (_) => setState(() => _thinkingEffort = effort)
-                          : null,
-                    ),
-                ],
+              ThinkingEffortSlider(
+                value: selectedEffort,
+                enabled: enabled,
+                onChanged: (effort) => setState(() => _thinkingEffort = effort),
               ),
+              const SizedBox(height: 4),
+              Divider(height: 12, color: palette.border),
               ScriptPickerSection(
                 workId: widget.work.id,
                 localDirectory: widget.localDirectory,
@@ -269,7 +233,7 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
                 enabled: enabled,
                 onChanged: (script) => setState(() => _script = script),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
               TextField(
                 controller: _hint,
                 enabled: enabled,
@@ -277,6 +241,10 @@ class _WholeWorkAsrSheetState extends ConsumerState<WholeWorkAsrSheet> {
                 decoration: const InputDecoration(
                   labelText: '角色 / 场景提示（可选）',
                   isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
                   border: OutlineInputBorder(),
                 ),
               ),

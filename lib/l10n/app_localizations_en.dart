@@ -148,6 +148,9 @@ class SEn extends S {
   String get translationSourceLlm => 'LLM Translate';
 
   @override
+  String get translationSourceLocalPlamo => 'Local PLaMo 3 (Offline)';
+
+  @override
   String get progressMarked => 'Marked';
 
   @override
@@ -1784,6 +1787,10 @@ class SEn extends S {
 
   @override
   String get translationDescLlm => 'Requires an OpenAI-compatible API';
+
+  @override
+  String get translationDescLocalPlamo =>
+      'On-device offline JA→ZH (PLaMo 3 V2 + glossary)';
 
   @override
   String get audioPassthroughDescAndroid =>

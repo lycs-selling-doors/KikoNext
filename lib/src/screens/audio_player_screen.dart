@@ -19,6 +19,7 @@ import '../providers/audio_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/floating_lyric_provider.dart';
 import '../providers/local_asr_provider.dart';
+import '../providers/local_translate_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../providers/live_subtitle_provider.dart';
 import '../providers/settings_provider.dart';
@@ -45,6 +46,7 @@ import '../widgets/subtitle_polish_dialog.dart';
 import '../widgets/work_notes_sheet.dart';
 import 'llm_settings_screen.dart';
 import 'local_asr_screen.dart';
+import 'local_translate_screen.dart';
 import 'work_detail_screen.dart';
 
 /// KikoNext Flat Audio Player Screen (Screenshot 2)
@@ -1383,8 +1385,10 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
     }
     final prefs = await SharedPreferences.getInstance();
     await ref.read(llmSettingsProvider.notifier).ensureLoaded();
+    await ref.read(localTranslateProvider.notifier).refreshAll();
     if (!mounted) return;
     final llmSettings = ref.read(llmSettingsProvider);
+    final localTranslate = ref.read(localTranslateProvider).status;
     final saved = prefs.getString('live_effort');
     final effort =
         LiveEffort.values.where((e) => e.name == saved).firstOrNull ??
@@ -1394,35 +1398,52 @@ class _AudioPlayerScreenState extends ConsumerState<AudioPlayerScreen> {
           _ => LiveEffort.none,
         };
     final config = liveTranslationConfig(llmSettings);
+    var openLocalPlamoAfterDismiss = false;
     final setup = await showModalBottomSheet<LiveSetup>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: context.kikoPalette.surface,
-      builder: (_) => LiveSetupSheet(
+      builder: (sheetCtx) => LiveSetupSheet(
         initialEffort: effort,
         savedKey: config?.key,
         serviceHost: config?.endpoint?.host,
         model: asr.modelStatus.displayName,
         workId: track.workId,
         localDirectory: track.subtitleWorkDirPath,
+        localPlamoReady: localTranslate.installed,
+        localPlamoModelName: localTranslate.activeDisplayName,
+        localPlamoGlossaryCount: localTranslate.glossary.count,
+        localPlamoGlossaryEnabled: localTranslate.settings.glossaryEnabled,
+        onOpenLocalPlamo: () {
+          openLocalPlamoAfterDismiss = true;
+          Navigator.pop(sheetCtx);
+        },
       ),
     );
-    if (!mounted ||
-        setup == null ||
+    if (!mounted) return;
+    if (openLocalPlamoAfterDismiss) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const LocalTranslateScreen()),
+      );
+      return;
+    }
+    if (setup == null ||
         track != ref.read(currentTrackProvider).valueOrNull) {
       return;
     }
     setState(() => _showLyricView = true);
-    if (setup.key.isNotEmpty) {
+    if (!setup.useLocalPlamo && setup.key.isNotEmpty) {
       unawaited(prefs.setString('live_effort', setup.effort.name));
     }
     ref.read(archiveChoiceProvider(track).notifier).state = true;
     await controller.start(
       track,
-      effort: setup.effort,
       setup.key,
+      useLocalPlamo: setup.useLocalPlamo,
+      effort: setup.effort,
       scriptAttachment: setup.script,
       config: config,
       batchSize: setup.batch,

@@ -290,9 +290,10 @@ void main() {
       await tester.tap(find.text('Open polish'));
       await tester.pumpAndSettle();
 
-      for (final mode in SubtitlePolishMode.values) {
-        expect(find.text(mode.label), findsOneWidget);
-      }
+      expect(find.text('输出语言'), findsOneWidget);
+      expect(find.text('日语'), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget);
+      expect(find.textContaining('chatCompletions'), findsNothing);
       expect(find.text('尚未配置 LLM API Key'), findsOneWidget);
       final start = find.widgetWithText(FilledButton, '开始 AI 润色');
       expect(tester.widget<FilledButton>(start).onPressed, isNull);

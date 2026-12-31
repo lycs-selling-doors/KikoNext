@@ -57,6 +57,7 @@
   "translationSourceYoudao": "Youdao Переводчик",
   "translationSourceMicrosoft": "Microsoft Переводчик",
   "translationSourceLlm": "LLM Переводчик",
+  "translationSourceLocalPlamo": "Локальный PLaMo 3 (офлайн)",
 
   "progressMarked": "Хочу послушать",
   "progressListening": "Слушаю",
@@ -629,6 +630,7 @@
   "translationDescYoudao": "Использует текущую сеть",
   "translationDescMicrosoft": "Использует текущую сеть",
   "translationDescLlm": "Требуется OpenAI-совместимый API",
+  "translationDescLocalPlamo": "Офлайн-перевод JA→ZH на устройстве (PLaMo 3 V2 + глоссарий)",
   "audioPassthroughDescAndroid": "Передавать AC3/DTS на внешний декодер",
 
   "permissionExplanation": "Описание разрешений",
